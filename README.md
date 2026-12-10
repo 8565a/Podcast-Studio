@@ -1,6 +1,5 @@
 # Podcast Studio
-
-This is a AI Assisted program
+AI Assisted in making this
 
 A self-hosted video chat for up to 5 people that records **every person's mic on its own audio track**, ready to drop into your editor. Anyone in the room can also play a **YouTube video or MP3 for everyone in sync**, and all the recordings download from the same web address.
 
