@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Podcast Studio</title>
+<link rel="icon" href="favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ===== Lobby ===== -->
+<section id="lobby" class="screen">
+  <div class="lobby-card">
+    <div class="brand lobby-brand"><img src="logo.png" alt="Botches Offroad" class="lobby-logo"><h1 id="roomTitle">Podcast Studio</h1></div>
+    <p class="muted" id="roomInfo">Up to 5 people · every voice recorded on its own track</p>
+    <div class="preview"><video id="previewVideo" autoplay playsinline muted></video><div id="previewEmpty" class="preview-empty">Camera preview</div></div>
+    <div class="meter"><div id="previewMeter"></div></div>
+    <label>Your name<input id="nameInput" maxlength="40" autocomplete="nickname" placeholder="e.g. Alex"></label>
+    <label id="keyRow" hidden>Room password<input id="keyInput" type="password" autocomplete="current-password"></label>
+    <div class="row">
+      <label class="check"><input type="checkbox" id="camOnJoin" checked> Camera on</label>
+      <label class="check" title="Turns off echo cancelling and auto-gain for a cleaner, more natural voice"><input type="checkbox" id="headphones"> Wearing headphones</label>
+      <label class="check" title="Filters steady background noise like fans and AC, live and in your recording"><input type="checkbox" id="noiseSup" checked> Reduce background noise</label>
+    </div>
+    <label>Recording quality
+      <select id="quality">
+        <option value="lossless">Lossless — 48 kHz / 24-bit (needs ~1.2 Mbps upload)</option>
+        <option value="compressed">Compressed — Opus 256 kbps (for slow internet)</option>
+      </select>
+    </label>
+    <button id="joinBtn" class="btn primary big">Join the room</button>
+    <button id="lobbyRecBtn" class="btn ghost">Browse recordings</button>
+    <p id="lobbyMsg" class="msg" role="alert"></p>
+    <p id="lobbyUpload" class="upload-state" hidden></p>
+  </div>
+</section>
+
+<!-- ===== Studio ===== -->
+<section id="studio" class="screen" hidden>
+  <header class="topbar">
+    <div class="brand small"><img src="logo.png" alt="" class="header-logo"><span id="roomTitle2">Podcast Studio</span></div>
+    <div id="recBadge" class="rec-badge" hidden><span class="dot"></span><span id="recLabel"></span><span id="recTime">00:00:00</span></div>
+    <div id="uploadState" class="upload-state"></div>
+    <div class="spacer"></div>
+    <span id="peopleCount" class="muted"></span>
+  </header>
+
+  <main class="layout">
+    <div class="stage-col">
+      <div id="mediaStage" class="media-stage" hidden>
+        <div id="ytWrap" class="yt-wrap" hidden><div id="ytPlayer"></div><div class="yt-shield" title="Use the shared controls below"></div></div>
+        <div id="mp3Wrap" class="mp3-wrap" hidden>
+          <div class="mp3-art">♪</div>
+          <div><div id="mp3Title" class="mp3-title"></div><div class="muted small">Shared audio · everyone hears this</div></div>
+          <audio id="mp3Audio" preload="auto"></audio>
+        </div>
+        <div class="media-controls">
+          <button id="mPlay" class="btn icon" aria-label="Play or pause">▶</button>
+          <span id="mTime" class="mono small">0:00</span>
+          <input id="mSeek" type="range" min="0" max="100" step="0.1" value="0" aria-label="Seek">
+          <span id="mDur" class="mono small">0:00</span>
+          <label class="vol" title="Your volume only">🔊<input id="mVol" type="range" min="0" max="100" value="70" aria-label="Your volume"></label>
+          <button id="mStop" class="btn icon" aria-label="Close shared media" title="Close for everyone">✕</button>
+        </div>
+        <div id="mediaBy" class="muted small media-by"></div>
+        <button id="unlockAudio" class="btn primary unlock" hidden>Click to hear shared media</button>
+      </div>
+      <div id="grid" class="grid"></div>
+    </div>
+
+    <aside class="panel">
+      <nav class="tabs">
+        <button class="tab active" data-tab="share">Share</button>
+        <button class="tab" data-tab="recs">Recordings</button>
+        <button class="tab" data-tab="chat">Chat <span id="chatDot" class="tab-dot" hidden></span></button>
+      </nav>
+
+      <div class="tab-body" data-body="share">
+        <h3>YouTube</h3>
+        <form id="ytForm" class="inline">
+          <input id="ytInput" placeholder="Paste a YouTube link" autocomplete="off">
+          <button class="btn">Play for all</button>
+        </form>
+        <h3>Audio files</h3>
+        <label class="btn upload-btn">Upload MP3…<input id="mp3File" type="file" accept="audio/*,.mp3" hidden multiple></label>
+        <div id="uploadProg" class="prog" hidden><div></div></div>
+        <ul id="library" class="list"></ul>
+      </div>
+
+      <div class="tab-body" data-body="recs" hidden>
+        <p class="muted small">Each person's mic is saved as its own file. <b>WAV</b> and <b>FLAC</b> are padded with silence so every track lines up from the moment recording started, and paused parts are cut out — drop them on separate tracks in your editor at 0:00.</p>
+        <label class="nr-row">Noise reduction on downloads
+          <select class="nr-select"><option value="off">Off — exactly as recorded</option><option value="light">Light — fans, AC, hum</option><option value="strong">Strong — loud fans or noisy rooms</option></select>
+        </label>
+        <div id="recList"></div>
+      </div>
+
+      <div class="tab-body chat" data-body="chat" hidden>
+        <div id="chatLog" class="chat-log"></div>
+        <form id="chatForm" class="inline"><input id="chatInput" placeholder="Message" autocomplete="off" maxlength="500"><button class="btn">Send</button></form>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="controls">
+    <button id="micBtn" class="btn ctl" aria-pressed="true">🎙 Mic</button>
+    <button id="camBtn" class="btn ctl" aria-pressed="true">📷 Camera</button>
+    <button id="recBtn" class="btn ctl rec">● Start recording</button>
+    <button id="pauseBtn" class="btn ctl" hidden>❚❚ Pause</button>
+    <button id="leaveBtn" class="btn ctl danger">Leave</button>
+  </footer>
+</section>
+
+<!-- Recordings-only view (from lobby) -->
+<section id="recsScreen" class="screen" hidden>
+  <div class="lobby-card wide">
+    <div class="row between"><h2>Recordings</h2><button id="backBtn" class="btn ghost">← Back</button></div>
+    <p class="muted small">WAV and FLAC downloads are padded so every track lines up from the moment recording started.</p>
+    <label class="nr-row">Noise reduction on downloads
+          <select class="nr-select"><option value="off">Off — exactly as recorded</option><option value="light">Light — fans, AC, hum</option><option value="strong">Strong — loud fans or noisy rooms</option></select>
+        </label>
+    <div id="recList2"></div>
+  </div>
+</section>
+
+<dialog id="kickDialog" class="dialog">
+  <form method="dialog">
+    <h2>Remove <span id="kickName"></span>?</h2>
+    <p class="muted small">Their audio recorded so far is kept, and their track is closed off cleanly.</p>
+    <div class="dialog-actions">
+      <button value="remove" class="btn primary">Remove</button>
+      <button value="block" class="btn danger">Remove &amp; block 15 min</button>
+      <button value="cancel" class="btn ghost">Cancel</button>
+    </div>
+    <p class="muted small">“Remove” is for guests who are done — they can come back if needed. “Block” also keeps them from rejoining for 15 minutes.</p>
+  </form>
+</dialog>
+<div id="toast" class="toast" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
