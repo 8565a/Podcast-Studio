@@ -1,6 +1,7 @@
 # Podcast Studio
 
 This is a AI Assisted program
+
 A self-hosted video chat for up to 5 people that records **every person's mic on its own audio track**, ready to drop into your editor. Anyone in the room can also play a **YouTube video or MP3 for everyone in sync**, and all the recordings download from the same web address.
 
 It runs on a $5/month 1 GB server (for example a Linode Nanode). It needs no extra software packages and no media server: the video goes directly between the people in the call, and the server only connects them, stores the recordings and hosts the page.
