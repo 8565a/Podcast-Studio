@@ -7,6 +7,7 @@
   --muted: #9c9a8f;
   --accent: #8a9a4b; /* olive drab */
   --accent-ink: #12150a;
+  --accent-rgb: 138,154,75;
   --rec: #e5484d;
   --ok: #5bb98b;
   --radius: 10px;
@@ -66,7 +67,7 @@ label.check input { margin: 0; accent-color: var(--accent); }
 .rec-badge { display: flex; align-items: center; gap: 8px; background: rgba(229,72,77,.14); color: #ffb4b6; border: 1px solid rgba(229,72,77,.5); padding: 3px 10px; border-radius: 99px; font: 600 13px ui-monospace, Menlo, monospace; }
 .rec-badge .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--rec); animation: blink 1.2s infinite; }
 #recLabel:not(:empty) { margin-right: 2px; }
-.rec-badge.paused { background: rgba(138,154,75,.14); color: var(--accent); border-color: rgba(138,154,75,.5); }
+.rec-badge.paused { background: rgba(var(--accent-rgb),.14); color: var(--accent); border-color: rgba(var(--accent-rgb),.5); }
 .rec-badge.paused .dot { background: var(--accent); animation: none; }
 .btn.ctl.paused { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
 @keyframes blink { 50% { opacity: .25; } }
@@ -146,8 +147,12 @@ form.inline { display: flex; gap: 8px; }
 .dialog-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 4px; }
 .toast { position: fixed; left: 50%; bottom: 80px; transform: translateX(-50%); background: var(--bg3); border: 1px solid var(--line); padding: 10px 16px; border-radius: 10px; z-index: 50; max-width: calc(100vw - 32px); box-shadow: 0 6px 24px rgba(0,0,0,.4); }
 
+#peopleCount, #roomTitle2, .rec-badge { white-space: nowrap; }
 @media (max-width: 860px) {
   #studio { height: auto; min-height: 100dvh; }
+  .topbar { flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px; }
+  .topbar .upload-state { order: 5; flex-basis: 100%; }
+  .topbar .header-logo { height: 28px; }
   .layout { grid-template-columns: 1fr; }
   .panel { border-left: 0; border-top: 1px solid var(--line); min-height: 320px; }
   .grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
