@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Admin</title>
+<link rel="icon" href="/brand/favicon">
+<link rel="stylesheet" href="/style.css">
+<style>
+  body { min-height: 100vh; }
+  .admin { max-width: 980px; margin: 0 auto; padding: 20px 16px 60px; display: grid; gap: 16px; }
+  .admin-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .admin-head img { height: 40px; width: auto; }
+  .admin-head h1 { font-size: 20px; }
+  .admin-head .spacer { flex: 1; }
+  .cards { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+  a { color: var(--accent); }
+  a.btn { color: var(--text); text-decoration: none; display: inline-flex; align-items: center; }
+  .card { background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 12px; align-content: start; }
+  .card.wide { grid-column: 1 / -1; }
+  .card h2 { font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  .stat { background: var(--bg3); border-radius: 8px; padding: 10px 12px; }
+  .stat b { display: block; font-size: 18px; }
+  .stat span { font-size: 12px; color: var(--muted); }
+  .bar { height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden; }
+  .bar div { height: 100%; background: var(--accent); }
+  .bar.warn div { background: var(--rec); }
+  .rows { display: grid; gap: 6px; }
+  .rowi { display: flex; align-items: center; gap: 8px; background: var(--bg3); border-radius: 8px; padding: 8px 10px; flex-wrap: wrap; }
+  .rowi .grow { flex: 1; min-width: 120px; }
+  .pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--bg); color: var(--muted); }
+  .pill.red { background: var(--rec); color: #fff; }
+  .pill.acc { background: var(--accent); color: var(--accent-ink); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .field { display: grid; gap: 4px; }
+  .field small { color: var(--muted); font-size: 12px; }
+  .color-row { display: flex; gap: 8px; align-items: center; }
+  .color-row input[type=color] { width: 44px; height: 40px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 2px; }
+  .logo-prev { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: grid; place-items: center; min-height: 110px; }
+  .logo-prev img { max-height: 90px; max-width: 100%; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .ok { color: var(--ok); font-size: 13px; }
+  .err { color: #ffb4b6; font-size: 13px; }
+  .login { max-width: 380px; margin: 12vh auto 0; }
+  @media (max-width: 600px) { .grid2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<!-- sign in -->
+<section id="loginView" class="admin" hidden>
+  <div class="card login">
+    <div class="admin-head"><img src="/brand/logo" alt=""><h1 id="loginTitle">Admin</h1></div>
+    <form id="loginForm" class="field">
+      <label>Host password<input id="pw" type="password" autocomplete="current-password" autofocus></label>
+      <button class="btn primary big">Sign in</button>
+      <p id="loginMsg" class="err" role="alert"></p>
+    </form>
+  </div>
+</section>
+
+<!-- panel -->
+<main id="panel" class="admin" hidden>
+  <header class="admin-head">
+    <img src="/brand/logo" alt="" id="headLogo">
+    <h1><span id="studioName">Studio</span> · Admin</h1>
+    <span class="spacer"></span>
+    <a class="btn ghost" href="/" target="_blank" rel="noopener">Open studio ↗</a>
+    <button class="btn ghost" id="logout">Sign out</button>
+  </header>
+
+  <div class="cards">
+    <section class="card wide">
+      <h2>Status <span id="statusPills"></span></h2>
+      <div class="stats" id="stats"></div>
+      <div>
+        <div class="small muted" id="diskText" style="margin-bottom:6px">Disk</div>
+        <div class="bar" id="diskBar"><div style="width:0"></div></div>
+      </div>
+      <div class="actions" id="sessionActions"></div>
+    </section>
+
+    <section class="card">
+      <h2>People in the room</h2>
+      <div class="rows" id="peopleList"></div>
+      <h2 style="margin-top:6px">Blocked</h2>
+      <div class="rows" id="banList"></div>
+    </section>
+
+    <section class="card">
+      <h2>Logo</h2>
+      <div class="logo-prev"><img src="/brand/logo" alt="Current logo" id="logoPrev"></div>
+      <div class="actions">
+        <label class="btn upload-btn">Upload new logo…<input type="file" id="logoFile" accept="image/png,image/jpeg,image/webp,image/svg+xml,.svg" hidden></label>
+        <button class="btn ghost" id="logoReset">Use built-in logo</button>
+      </div>
+      <small class="muted">PNG, JPG, WebP or SVG. A transparent PNG looks best. Light logos stand out on the dark background.</small>
+      <p id="logoMsg" class="small"></p>
+    </section>
+
+    <section class="card wide">
+      <h2>Settings</h2>
+      <form id="settingsForm" class="grid2">
+        <div class="field"><label>Studio name<input name="roomName" maxlength="60" required></label></div>
+        <div class="field"><label>Accent color</label>
+          <div class="color-row"><input type="color" id="colorPick"><input name="accent" pattern="#[0-9a-fA-F]{6}" maxlength="7"></div></div>
+        <div class="field"><label>Room password<input name="roomPassword" autocomplete="off" spellcheck="false"></label>
+          <small>What guests type to join. Leave blank for no password. Changing it signs out everyone who joined with the old one.</small></div>
+        <div class="field"><label>New host password<input name="adminPassword" type="password" autocomplete="new-password" placeholder="Leave blank to keep the current one"></label>
+          <small>At least 8 characters. Unlocks this page and the Remove buttons.</small></div>
+        <div class="field"><label>Max people in the room<input name="maxPeers" type="number" min="2" max="8"></label>
+          <small>5 is the sweet spot. Above that, video gets heavy for everyone.</small></div>
+        <div class="field"><label>Block length (minutes)<input name="banMinutes" type="number" min="0" max="1440"></label>
+          <small>How long “Remove &amp; block” keeps someone out. 0 = only disconnect.</small></div>
+        <div class="field"><label>MP3 upload limit (MB)<input name="maxMp3Mb" type="number" min="1" max="2000"></label></div>
+        <div class="field"><label>Live stream delay (seconds)<input name="liveDelaySec" type="number" min="3" max="30"></label>
+          <small>Extra buffer so slower connections still make the live mix. 7 is a good default.</small></div>
+        <div class="actions" style="grid-column:1/-1"><button class="btn primary">Save settings</button><span id="settingsMsg" class="small"></span></div>
+      </form>
+    </section>
+
+    <section class="card wide">
+      <h2>Recordings <span class="small muted" id="recTotal"></span></h2>
+      <div class="rows" id="recList"></div>
+    </section>
+  </div>
+</main>
+
+<script src="/admin.js"></script>
+</body>
+</html>

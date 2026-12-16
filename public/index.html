@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Podcast Studio</title>
-<link rel="icon" href="favicon.png" type="image/png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="/brand/favicon">
+<link rel="apple-touch-icon" href="/brand/apple-touch-icon">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -13,7 +13,8 @@
 <!-- ===== Lobby ===== -->
 <section id="lobby" class="screen">
   <div class="lobby-card">
-    <div class="brand lobby-brand"><img src="logo.png" alt="Botches Offroad" class="lobby-logo"><h1 id="roomTitle">Podcast Studio</h1></div>
+    <div class="brand lobby-brand"><img src="/brand/logo" alt="" class="lobby-logo" id="lobbyLogo"><h1 id="roomTitle">Podcast Studio</h1></div>
+    <p id="inviteBanner" class="invite-banner" hidden></p>
     <p class="muted" id="roomInfo">Up to 5 people · every voice recorded on its own track</p>
     <div class="preview"><video id="previewVideo" autoplay playsinline muted></video><div id="previewEmpty" class="preview-empty">Camera preview</div></div>
     <div class="meter"><div id="previewMeter"></div></div>
@@ -40,11 +41,14 @@
 <!-- ===== Studio ===== -->
 <section id="studio" class="screen" hidden>
   <header class="topbar">
-    <div class="brand small"><img src="logo.png" alt="" class="header-logo"><span id="roomTitle2">Podcast Studio</span></div>
+    <div class="brand small"><img src="/brand/logo" alt="" class="header-logo"><span id="roomTitle2">Podcast Studio</span></div>
     <div id="recBadge" class="rec-badge" hidden><span class="dot"></span><span id="recLabel"></span><span id="recTime">00:00:00</span></div>
+    <div id="liveBadge" class="live-badge" hidden title="Streaming publicly">● LIVE</div>
+    <span id="listenerCount" class="small muted" hidden>🎧 0 listening</span>
     <div id="uploadState" class="upload-state"></div>
     <div class="spacer"></div>
     <span id="peopleCount" class="muted"></span>
+    <a id="adminLink" class="btn tiny ghost" href="/admin" target="_blank" rel="noopener" hidden>Admin ↗</a>
   </header>
 
   <main class="layout">
@@ -83,6 +87,14 @@
           <input id="ytInput" placeholder="Paste a YouTube link" autocomplete="off">
           <button class="btn">Play for all</button>
         </form>
+        <h3>Live stream</h3>
+        <div class="live-box">
+          <div id="liveStatus" class="small muted">Not live. A host can click <b>📡 Go live</b> to stream everyone's voices and shared MP3s.</div>
+          <label class="small">Playback URL (paste into RSS.com → Live Episode)
+            <div class="inline copy-row"><input id="liveUrl" readonly><button class="btn" id="copyLive" type="button">Copy</button></div>
+          </label>
+          <a id="listenLink" class="small" href="/listen" target="_blank" rel="noopener">Open the listen page ↗</a>
+        </div>
         <h3>Audio files</h3>
         <label class="btn upload-btn">Upload MP3…<input id="mp3File" type="file" accept="audio/*,.mp3" hidden multiple></label>
         <div id="uploadProg" class="prog" hidden><div></div></div>
@@ -98,6 +110,10 @@
       </div>
 
       <div class="tab-body chat" data-body="chat" hidden>
+        <div id="listenerPanel" class="listener-panel" hidden>
+          <div id="listenerHead" class="small"><b>🎧 Listening now</b></div>
+          <div id="listenerList"></div>
+        </div>
         <div id="chatLog" class="chat-log"></div>
         <form id="chatForm" class="inline"><input id="chatInput" placeholder="Message" autocomplete="off" maxlength="500"><button class="btn">Send</button></form>
       </div>
@@ -109,6 +125,7 @@
     <button id="camBtn" class="btn ctl" aria-pressed="true">📷 Camera</button>
     <button id="recBtn" class="btn ctl rec">● Start recording</button>
     <button id="pauseBtn" class="btn ctl" hidden>❚❚ Pause</button>
+    <button id="liveBtn" class="btn ctl live-btn" hidden>📡 Go live</button>
     <button id="leaveBtn" class="btn ctl danger">Leave</button>
   </footer>
 </section>

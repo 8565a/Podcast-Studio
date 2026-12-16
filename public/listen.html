@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Listen live</title>
+<link rel="icon" href="/brand/favicon">
+<style>
+  :root { --bg: #121311; --card: #1b1c19; --bg3: #252621; --line: #34362f; --text: #ecebe4; --muted: #9c9a8f; --accent: #8a9a4b; --ink: #111209; --rec: #e5484d; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  [hidden] { display: none !important; }
+  .card { width: 100%; max-width: 440px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 26px 22px; display: grid; gap: 14px; }
+  .top { display: grid; gap: 10px; justify-items: center; text-align: center; }
+  .top img { width: 110px; height: auto; }
+  h1 { font-size: 22px; margin: 0; }
+  .status { font-weight: 700; letter-spacing: .04em; font-size: 13px; padding: 4px 12px; border-radius: 99px; background: #2a2b26; color: var(--muted); }
+  .status.on { background: var(--rec); color: #fff; }
+  label { display: grid; gap: 6px; font-size: 13px; color: var(--muted); }
+  input { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; font: inherit; }
+  input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button { font: 600 15px system-ui, sans-serif; padding: 11px 18px; border-radius: 10px; border: 0; background: var(--accent); color: var(--ink); cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); font-weight: 500; padding: 6px 10px; font-size: 13px; }
+  .big { width: 100%; padding: 14px; font-size: 16px; }
+  audio { width: 100%; }
+  .muted { color: var(--muted); font-size: 13px; margin: 0; }
+  .err { color: #ffb4b6; font-size: 13px; margin: 0; min-height: 1em; }
+  .me { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); }
+  .chat { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 14px; }
+  .chat h2 { font-size: 14px; margin: 0; }
+  .log { display: grid; gap: 6px; max-height: 220px; overflow: auto; }
+  .msg { background: var(--bg3); border-radius: 8px; padding: 6px 10px; font-size: 14px; }
+  .msg b { color: var(--accent); margin-right: 6px; }
+  .row { display: flex; gap: 8px; }
+  .row input { flex: 1; min-width: 0; }
+  .invite { background: rgba(138,154,75,.15); border: 1px solid var(--accent); border-radius: 12px; padding: 14px; display: grid; gap: 10px; text-align: center; }
+  .invite b { font-size: 16px; }
+  .invite .row { justify-content: center; }
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="top">
+    <img src="/brand/logo" alt="">
+    <h1 id="name">Live</h1>
+    <div id="status" class="status">CHECKING…</div>
+  </div>
+
+  <!-- step 1: who's listening -->
+  <form id="nameForm" hidden>
+    <label>Your name<input id="nameInput" maxlength="30" autocomplete="nickname" placeholder="So the hosts know who's listening" required></label>
+    <p id="nameErr" class="err"></p>
+    <button class="big">Continue</button>
+  </form>
+
+  <!-- invited on air by a host -->
+  <div id="invite" class="invite" hidden>
+    <b>🎙 <span id="invBy"></span> invited you on the show!</b>
+    <span class="muted">You'll join the studio with your mic (and camera, if you want). Headphones help stop echo.</span>
+    <div class="row"><button id="invYes">Join the show</button><button class="ghost" id="invNo" type="button">No thanks</button></div>
+  </div>
+
+  <!-- step 2: listen + chat -->
+  <section id="player" hidden>
+    <div style="display:grid;gap:12px">
+      <button id="play" class="big" disabled>▶ Listen</button>
+      <audio id="audio" controls hidden></audio>
+      <p class="muted" id="note">Live audio runs about 20–30 seconds behind the studio.</p>
+      <div class="me"><span>Listening as <b id="meName"></b></span><button type="button" class="ghost" id="changeName">Change name</button></div>
+    </div>
+    <div class="chat">
+      <h2>Message the hosts</h2>
+      <div class="log" id="log"><p class="muted" id="logEmpty">Your messages go straight to the studio. Only the hosts see them.</p></div>
+      <form class="row" id="chatForm">
+        <input id="chatInput" maxlength="300" placeholder="Chat opens when the show is live" autocomplete="off" disabled>
+        <button id="sendBtn" disabled>Send</button>
+      </form>
+      <p id="chatErr" class="err"></p>
+    </div>
+  </section>
+</main>
+<!-- hls.js plays the stream in browsers that don't support HLS natively (Safari does) -->
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js"></script>
+<script>
+  const $ = (s) => document.querySelector(s);
+  const SRC = '/live/stream.m3u8';
+  const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+  const rid = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
+  let clientId = store.get('ps.listenerId'); if (!clientId) { clientId = rid(); store.set('ps.listenerId', clientId); }
+  let myName = store.get('ps.listenerName') || '';
+  const audio = $('#audio'); let hls = null, live = false, canChat = true, invite = null, declined = '';
+
+  async function postJson(path, body) {
+    const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'Something went wrong');
+    return d;
+  }
+
+  fetch('/api/config').then((r) => r.json()).then((c) => {
+    $('#name').textContent = c.roomName; document.title = c.roomName + ' — Live';
+    if (/^#[0-9a-f]{6}$/i.test(c.accent || '')) document.documentElement.style.setProperty('--accent', c.accent);
+  }).catch(() => {});
+
+  // ---- name ----
+  function showName() { $('#player').hidden = true; $('#nameForm').hidden = false; $('#nameInput').value = myName; $('#nameInput').focus(); }
+  $('#nameForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const n = $('#nameInput').value.replace(/\s+/g, ' ').trim();
+    if (n.length < 2) { $('#nameErr').textContent = 'Please enter a name (at least 2 letters).'; return; }
+    try { await postJson('/api/listen/hello', { id: clientId, name: n }); } catch (err) { $('#nameErr').textContent = err.message; return; }
+    myName = n; store.set('ps.listenerName', n);
+    $('#nameErr').textContent = ''; $('#meName').textContent = n;
+    $('#nameForm').hidden = true; $('#player').hidden = false;
+    check();
+  };
+  $('#changeName').onclick = showName;
+
+  // ---- live status (also tells the studio we're still listening) ----
+  async function check() {
+    try {
+      let s;
+      if (myName) s = await postJson('/api/listen/hello', { id: clientId, name: myName });
+      else s = { live: (await (await fetch('/api/live', { cache: 'no-store' })).json()).active, canChat: true };
+      live = s.live; canChat = s.canChat !== false;
+      if (s.invite && s.invite.token !== declined) { invite = s.invite; $('#invBy').textContent = s.invite.by; $('#invite').hidden = false; }
+      else if (!s.invite) $('#invite').hidden = true;
+      $('#status').textContent = live ? '● LIVE NOW' : 'NOT LIVE RIGHT NOW';
+      $('#status').classList.toggle('on', live);
+      $('#play').disabled = !live;
+      const chatOn = live && canChat;
+      $('#chatInput').disabled = $('#sendBtn').disabled = !chatOn;
+      $('#chatInput').placeholder = !live ? 'Chat opens when the show is live' : canChat ? 'Say hi to the hosts…' : "You can't chat right now";
+      if (!live && hls) { hls.destroy(); hls = null; audio.hidden = true; $('#play').hidden = false; }
+    } catch {}
+  }
+
+  // ---- player ----
+  $('#play').onclick = () => {
+    $('#play').hidden = true; audio.hidden = false;
+    if (audio.canPlayType('application/vnd.apple.mpegurl')) { audio.src = SRC; }
+    else if (window.Hls && Hls.isSupported()) { hls = new Hls({ liveSyncDurationCount: 3 }); hls.loadSource(SRC); hls.attachMedia(audio); }
+    else { $('#note').textContent = 'This browser cannot play the stream. Try Safari, Chrome or Firefox.'; return; }
+    audio.play().catch(() => {});
+  };
+
+  // ---- chat ----
+  $('#chatForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const text = $('#chatInput').value.trim(); if (!text) return;
+    $('#sendBtn').disabled = true;
+    try {
+      await postJson('/api/listen/chat', { id: clientId, name: myName, text });
+      $('#logEmpty').hidden = true;
+      const m = document.createElement('div'); m.className = 'msg';
+      m.innerHTML = '<b></b>'; m.firstChild.textContent = myName; m.append(document.createTextNode(text));
+      $('#log').append(m); $('#log').scrollTop = $('#log').scrollHeight;
+      $('#chatInput').value = ''; $('#chatErr').textContent = '';
+    } catch (err) { $('#chatErr').textContent = err.message; }
+    setTimeout(() => { $('#sendBtn').disabled = !(live && canChat); }, 1500);
+  };
+
+  // ---- going on air ----
+  $('#invYes').onclick = () => {
+    if (!invite) return;
+    if (hls) hls.destroy(); audio.pause(); // stop the delayed stream so it doesn't echo into the studio
+    location.href = '/?' + new URLSearchParams({ invite: invite.token, name: myName, by: invite.by });
+  };
+  $('#invNo').onclick = async () => {
+    if (!invite) return; declined = invite.token; $('#invite').hidden = true;
+    try { await postJson('/api/listen/decline', { id: clientId, name: myName }); } catch {}
+  };
+
+  // ---- start ----
+  if (myName) { $('#meName').textContent = myName; $('#player').hidden = false; } else { showName(); }
+  // check in every 5 s while live (so invites show up quickly), every 20 s otherwise
+  (function loop() { check().finally(() => setTimeout(loop, live ? 5000 : 10000)); })();
+</script>
+</body>
+</html>

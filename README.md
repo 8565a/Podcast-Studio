@@ -1,11 +1,36 @@
 # Podcast Studio
-AI Assisted in making this
 
-A self-hosted video chat for up to 5 people that records **every person's mic on its own audio track**, ready to drop into your editor. Anyone in the room can also play a **YouTube video or MP3 for everyone in sync**, and all the recordings download from the same web address.
+A self-hosted podcast studio: a video chat for up to 5 people that records **every person's mic on its own lossless audio track**, ready to drop into your editor. It can also **stream the show live** (for example to RSS.com), and listeners can **chat with you and be brought on air**.
 
 It runs on a $5/month 1 GB server (for example a Linode Nanode). It needs no extra software packages and no media server: the video goes directly between the people in the call, and the server only connects them, stores the recordings and hosts the page.
 
-You can set the web address, studio name, logo, accent color and passwords when you install it.
+You can set the web address, studio name, logo, accent color and passwords when you install it, or later from the **admin panel**.
+
+### What's included
+
+- 🎙 **Recording**
+  - every voice on its own track, lossless 48 kHz / 24-bit by default
+  - tracks line up from 0:00 in any editor
+  - pause and resume for everyone
+  - noise reduction for fans and AC
+  - survives dropped internet, crashes and power cuts
+- 🎵 **Shared media**
+  - play YouTube videos or MP3s for everyone, in sync
+  - every MP3 also gets its own stereo track in the recording
+- 📡 **Live streaming**
+  - one click streams the show as an audio stream that RSS.com Live Episodes and other Podcasting 2.0 apps can play
+  - public listen page with a listener count
+- 🎧 **Listeners**
+  - listeners give a name, can message the hosts while you're live, and can be **invited on air** with one click
+  - hosts can block spammers
+- 🛡 **Hosts and admin**
+  - a host password unlocks Remove and Block buttons, Go live, and a password-locked **admin panel** at `/admin`
+  - the panel covers people, settings, logo, recordings, disk space and live status
+  - repeated wrong passwords get locked out
+- 🎨 **Your brand:** your own name, logo and accent color
+- 🧰 **Easy to run**
+  - one installer sets up HTTPS, a relay for strict networks, the firewall and auto-restart
+  - fits on a 1 GB server, with no extra software packages
 
 ![A live session: four people, one with their camera off, shared music playing, and recording running](docs/02-live-session.png)
 
@@ -17,6 +42,16 @@ You can set the web address, studio name, logo, accent color and passwords when 
 <tr>
 <td width="50%"><img src="docs/04-host-remove.png" alt="Host removing a guest, with Remove or Remove and block options"><br><sub><b>Host controls:</b> remove a guest who's done, or block someone</sub></td>
 <td width="50%" align="center"><img src="docs/05-phone.png" alt="The studio on a phone" width="60%"><br><sub><b>Works on phones too</b></sub></td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="50%"><img src="docs/07-listener-chat.png" alt="Studio during a live show: listener count, a listener's message with Invite on air and Block buttons"><br><sub><b>Live show:</b> listener count, listener messages, and <b>Invite on air</b></sub></td>
+<td width="50%" align="center"><img src="docs/08-on-air-invite.png" alt="The listen page on a phone showing an invitation to join the show" width="60%"><br><sub><b>Listen page:</b> a listener being invited on the show</sub></td>
+</tr>
+<tr>
+<td colspan="2"><img src="docs/06-admin-panel.png" alt="Admin panel with status, people, logo, settings and recordings"><br><sub><b>Admin panel</b> at <code>/admin</code>: status, people, logo, settings and recordings</sub></td>
 </tr>
 </table>
 
@@ -86,9 +121,22 @@ sudo bash deploy/setup.sh --domain studio.yourpodcast.com --name "Trail Talk Stu
   --password "guest-pass" --host-password "host-pass" --logo /root/my-logo.png --color "#8a9a4b"
 ```
 
+## Admin panel
+
+Open `https://your-address/admin` and sign in with the **host password**. Hosts also see an **Admin ↗** link at the top of the studio. From there you can:
+
+- see who's in the room, whether you're recording or live, and how much disk space is left
+- **remove** or **block** anyone, and **unblock** people
+- change the **studio name, accent color, room password, host password**, people limit, block length, MP3 size limit and live delay. Changes take effect immediately, with no restart.
+- **upload a new logo** straight from your browser, or go back to the built-in one
+- download or **delete recordings** to free up space
+- end the live stream or stop recording
+
+The panel needs a host password to be set. After 5 wrong tries from one internet address it locks that address out for 15 minutes, and the room password locks out after 20 wrong tries. Sign-ins last 12 hours.
+
 ## Changing things later
 
-Run the installer again with only what you want to change. Everything else, including your recordings, is kept:
+The easiest way is the admin panel above. You can also run the installer again with only what you want to change. A change made either way replaces the one before it. Everything else, including your recordings, is kept:
 
 ```bash
 sudo bash deploy/setup.sh --logo /root/new-logo.png     # new logo
@@ -118,13 +166,17 @@ After any change, do a hard refresh in your browser (Ctrl+F5, or Cmd+Shift+R on 
 |---|---|
 | **Video chat for up to 5** | 30 fps video. When bandwidth is tight it gets a little softer instead of choppy, and each video stream gets more bandwidth when fewer people are in the room. |
 | **A track for every voice** | Each person's own browser records their mic and uploads it every 2 seconds, so a dropout in the live call doesn't show up in the recording. |
+| **Survives crashes and power cuts** | Each 2-second piece of audio is saved to the person's own computer before it's uploaded. If their internet drops, recording carries on and catches up when it's back. If their browser, computer or power dies first, whatever was saved uploads automatically the next time they open the studio page. |
 | **Lossless audio** | 48 kHz / 24-bit by default, stored as FLAC. People on slow connections can choose **Compressed** (Opus at 256 kbps) on the join screen. |
 | **Tracks that line up** | WAV/FLAC downloads are padded so every track starts at the same moment. Put them all at 0:00 in Audacity, Reaper, Premiere or any other editor. |
 | **Pause / Resume** | Pauses recording for everyone while the call keeps going. Nothing said while paused is recorded, and paused parts are cut from the downloads. |
 | **Shared MP3s and YouTube** | Anyone can play something for the whole room in sync, with each person setting their own volume. |
 | **Shared audio track** | Every MP3 played during a recording is rebuilt as its own stereo track, placed exactly where it played. YouTube can't be captured, so the Recordings tab lists when each video played, with links. |
 | **Noise reduction** | Live: the "Reduce background noise" option filters fans and AC. On downloads: Off / Light / Strong, tuned to each track's own noise level. Originals are never changed. |
+| **Live streaming** | A host clicks **📡 Go live**, and the server mixes every voice plus any MP3 you play into one public stream at `https://your-address/live/stream.m3u8`. That's the **Playback URL** that RSS.com Live Episodes and other Podcasting 2.0 apps ask for. Listeners can also tune in at `https://your-address/listen`. |
+| **Listener chat and on-air invites** | Listeners on `/listen` enter a name and can message the hosts while you're live. Hosts can **Invite on air** any listener: they join the studio with one tap, no password needed, and their voice goes into the stream and the recording. |
 | **Host controls** | Hosts can **Remove** a guest who's done, or **Remove & block** someone for 15 minutes. Removed guests' audio is kept. |
+| **Admin panel** | `/admin`, locked with the host password. See who's in the room, remove, block and unblock people, change the name, color, passwords and limits live, upload a logo, manage recordings and disk space, and end the stream. |
 | **Downloads** | Recordings tab in the room, or **Browse recordings** on the join screen, with the same password. |
 
 ## Tips for good recordings
@@ -133,7 +185,32 @@ After any change, do a hard refresh in your browser (Ctrl+F5, or Cmd+Shift+R on 
 - **A real USB or XLR mic matters far more than any setting here.**
 - **Lossless needs about 1.2 Mbps of upload** on top of the video. On weak rural or cellular connections, choose **Compressed**; for voice it sounds nearly the same.
 - **After stopping, wait for "All audio saved ✓"** before closing the tab.
+- **After a crash or power cut,** reopen the studio page on the same computer and browser, and leave it open until it says the saved audio has been uploaded. The person doesn't need to join the room for that. Their recording picks up as a new track when they rejoin, already lined up with the others.
 - Muting keeps your track running silently, so everything stays lined up.
+
+## Going live on RSS.com
+
+1. In the studio, join with the **host password** and click **📡 Go live**. Recording starts automatically if it isn't already running.
+2. Copy the **Playback URL** from the **Live stream** box in the Share tab. It looks like `https://your-address/live/stream.m3u8`.
+3. In your RSS.com dashboard, create a **Live Episode**, paste that into **Playback URL**, and click **Go On Air**.
+4. When you're done, click **■ End live** in the studio, then stop the live episode on RSS.com.
+
+Good to know:
+- Listeners hear you about **20–30 seconds behind**. That delay is normal for podcast live streams.
+- The stream is **audio only** (128 kbps stereo). **YouTube isn't included** in the stream, but MP3s are, so only play music you have the rights to broadcast.
+- **Pausing the recording** makes the voices go silent on the stream too, and stopping the recording ends the live stream.
+- Someone on a very slow connection may drop out of the live mix for a moment, but their recorded track is still complete.
+- To check the stream yourself, open `https://your-address/listen` on your phone.
+
+### Listeners: chat and bringing them on air
+
+Share `https://your-address/listen` with your audience. Listeners enter a name, press **Listen**, and can **message the hosts** while you're live. Their messages appear in the studio's **Chat** tab with a 🎧, and the top of the studio shows how many people are listening.
+
+- **Bring a listener on air:** in the Chat tab, hosts click **Invite on air** next to a listener's name or message. The listener sees "Alex invited you on the show!" and taps **Join the show**. They land in the studio without needing the room password, like a regular guest. Their voice goes into the live stream and gets its own recorded track.
+- **Send them back:** use **Remove** on their video. Their audio is kept, and they're taken back to the listen page. Their invite only works once, so they can't rejoin on their own.
+- **Problem listeners:** hosts can click **Block** on a listener message. That blocks their address from chat for at least an hour.
+- Listener chat only works while you're live. It's limited to one message every 3 seconds, up to 300 characters, and only the hosts see listener messages.
+- The public stream is **audio only**, so a listener you bring on air is heard by everyone but only seen by people in the studio.
 
 ## Good to know
 

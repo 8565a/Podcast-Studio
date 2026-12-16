@@ -269,6 +269,8 @@ function connectEvents() {
     sendState();
     applyMedia(d.media);
     applyRec(d.rec, true);
+    applyLive(d.live, true);
+    setListeners(d.listeners || { count: 0, list: [] });
     updateCount();
   });
   es.addEventListener('join', (e) => {
@@ -291,6 +293,10 @@ function connectEvents() {
     leaveRoom(d.banned
       ? `You were removed from this room. You can try again in ${d.minutes} minute${d.minutes === 1 ? '' : 's'}.`
       : `${d.by} removed you from the room${d.minutes ? ` — you can rejoin in ${d.minutes} minutes.` : ' — thanks for joining!'}${wasRecording ? ' Your recorded audio is saved.' : ''}`);
+    if (invitedBy) { // a listener who was brought on air goes back to listening
+      const a = document.createElement('a'); a.href = '/listen'; a.textContent = ' Back to listening →'; $('#lobbyMsg').append(a);
+      const back = setInterval(() => { if (!uploadCtxs.size) { clearInterval(back); setTimeout(() => { location.href = '/listen'; }, 3000); } }, 1000);
+    }
   });
   es.addEventListener('signal', (e) => onSignal(JSON.parse(e.data)));
   es.addEventListener('peerstate', (e) => {
@@ -299,9 +305,18 @@ function connectEvents() {
   });
   es.addEventListener('media', (e) => { const d = JSON.parse(e.data); applyMedia(d); });
   es.addEventListener('rec', (e) => applyRec(JSON.parse(e.data), false));
+  es.addEventListener('live', (e) => applyLive(JSON.parse(e.data), false));
+  es.addEventListener('config', (e) => { // changed in the admin panel
+    const c = JSON.parse(e.data); cfg = { ...cfg, ...c };
+    document.title = c.roomName; $('#roomTitle').textContent = c.roomName; $('#roomTitle2').textContent = c.roomName;
+    applyAccent(c.accent); updateCount();
+    const v = Date.now(); document.querySelectorAll('img[src^="/brand/logo"]').forEach((i) => { i.src = '/brand/logo?v=' + v; });
+  });
   es.addEventListener('recordings', () => refreshRecordings());
   es.addEventListener('library', (e) => renderLibrary(JSON.parse(e.data)));
-  es.addEventListener('chat', (e) => { const d = JSON.parse(e.data); chatLine(d.name, d.text); });
+  es.addEventListener('chat', (e) => { const d = JSON.parse(e.data); chatLine(d.name, d.text, d); });
+  es.addEventListener('chat-system', (e) => chatLine(null, JSON.parse(e.data).text));
+  es.addEventListener('listeners', (e) => setListeners(JSON.parse(e.data)));
   es.addEventListener('full', () => {
     es.close(); es = null;
     leaveRoom(`The room is full (${cfg.maxPeers} people max). Try again when someone leaves.`);
@@ -333,12 +348,12 @@ async function join() {
   const name = $('#nameInput').value.trim();
   const msg = $('#lobbyMsg');
   if (!name) { msg.textContent = 'Enter your name first.'; $('#nameInput').focus(); return; }
-  if (cfg.needsKey) roomKey = $('#keyInput').value;
+  if (cfg.needsKey && !invitedBy) roomKey = $('#keyInput').value;
   $('#joinBtn').disabled = true; msg.textContent = '';
   try {
     const r = await fetch('/api/library', { headers: headers() });
     if (r.status === 401) { msg.textContent = 'Wrong room password.'; return; }
-    store.set('ps.name', name); if (cfg.needsKey) store.set('ps.key', roomKey);
+    store.set('ps.name', name); if (cfg.needsKey && !invitedBy) store.set('ps.key', roomKey);
     if (!localStream) await getLocalMedia($('#camOnJoin').checked);
     ensureAudioCtx();
     prepareRecordingAudio();
@@ -423,6 +438,84 @@ function pickMime() {
   }
   return '';
 }
+// ---------- crash-safe audio ----------
+// Every 2-second chunk is written to this computer's disk (IndexedDB) before it's uploaded, and
+// removed once the server has it. If the browser, computer or power dies before a chunk is
+// uploaded, it's still on disk — next time the studio page is opened, it's uploaded automatically.
+const disk = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open('podcast-studio-audio', 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        db.createObjectStore('chunks', { keyPath: ['track', 'seq'] });
+        db.createObjectStore('tracks', { keyPath: 'track' });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  }));
+  const run = async (stores, mode, fn) => {
+    const db = await open(); if (!db) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(stores, mode); let out = null;
+        Promise.resolve(fn(tx)).then((v) => { out = v; });
+        tx.oncomplete = () => resolve(out); tx.onerror = () => resolve(null); tx.onabort = () => resolve(null);
+      } catch { resolve(null); }
+    });
+  };
+  const all = (store) => new Promise((resolve) => { const r = store.getAll(); r.onsuccess = () => resolve(r.result || []); r.onerror = () => resolve([]); });
+  return {
+    saveTrack: (ctx) => run(['tracks'], 'readwrite', (tx) => tx.objectStore('tracks').put({ track: ctx.track, session: ctx.session, name: ctx.name, mime: ctx.mime, offset: ctx.offset, lastSeen: Date.now() })),
+    saveChunk: (ctx, item) => run(['chunks', 'tracks'], 'readwrite', (tx) => {
+      tx.objectStore('chunks').put({ track: ctx.track, seq: item.seq, blob: item.blob });
+      const t = tx.objectStore('tracks'); const g = t.get(ctx.track);
+      g.onsuccess = () => { if (g.result) { g.result.lastSeen = Date.now(); t.put(g.result); } };
+    }),
+    dropChunk: (track, seq) => run(['chunks'], 'readwrite', (tx) => tx.objectStore('chunks').delete([track, seq])),
+    dropTrack: (track) => run(['chunks', 'tracks'], 'readwrite', (tx) => {
+      tx.objectStore('tracks').delete(track);
+      tx.objectStore('chunks').delete(IDBKeyRange.bound([track, -Infinity], [track, Infinity]));
+    }),
+    leftovers: () => run(['chunks', 'tracks'], 'readonly', (tx) => Promise.all([all(tx.objectStore('tracks')), all(tx.objectStore('chunks'))]).then(([tracks, chunks]) => ({ tracks, chunks }))),
+  };
+})();
+
+function enqueueChunk(ctx, blob) {
+  const item = { seq: ctx.seq++, blob };
+  item.saved = disk.saveChunk(ctx, item);
+  ctx.queue.push(item);
+  pump(ctx);
+}
+
+// On page load: upload anything left over from a session that ended abruptly
+const recoveredTracks = new Set();
+let recoverTimer = null;
+async function recoverLeftovers() {
+  const got = await disk.leftovers(); if (!got) return;
+  const byTrack = new Map();
+  for (const c of got.chunks) { if (!byTrack.has(c.track)) byTrack.set(c.track, []); byTrack.get(c.track).push(c); }
+  const mine = new Set([...uploadCtxs].map((c) => c.track));
+  for (const t of got.tracks) {
+    if (recoveredTracks.has(t.track) || mine.has(t.track)) continue;
+    const age = Date.now() - (t.lastSeen || 0);
+    if (age < 15000) { // touched very recently: maybe another open tab is still recording it — check again shortly
+      clearTimeout(recoverTimer); recoverTimer = setTimeout(recoverLeftovers, 15500 - age);
+      continue;
+    }
+    recoveredTracks.add(t.track);
+    const chunks = (byTrack.get(t.track) || []).sort((a, b) => a.seq - b.seq);
+    const ctx = { session: t.session, track: t.track, name: t.name, mime: t.mime, offset: t.offset,
+      seq: chunks.length ? chunks[chunks.length - 1].seq + 1 : 0, queue: chunks.map((c) => ({ seq: c.seq, blob: c.blob, saved: null })),
+      busy: false, stopping: true, finished: false, recovered: true };
+    uploadCtxs.add(ctx);
+    pump(ctx);
+  }
+  updateUploadState();
+}
+
 function pendingUploads() { let n = 0; for (const c of uploadCtxs) n += c.queue.length; return n; }
 
 // Lossless capture: an AudioWorklet grabs the raw mic samples and packs them as
@@ -466,7 +559,7 @@ async function makePcmRecorder(mic, ctx) {
   src.connect(node); node.connect(sink); sink.connect(recAC.destination);
   const r = { state: 'recording' };
   node.port.onmessage = (e) => {
-    if (e.data.pcm) { ctx.queue.push({ seq: ctx.seq++, blob: new Blob([e.data.pcm]) }); pump(ctx); }
+    if (e.data.pcm) enqueueChunk(ctx, new Blob([e.data.pcm]));
     if (e.data.done) { try { src.disconnect(); node.disconnect(); sink.disconnect(); } catch {} mic.stop(); ctx.stopping = true; pump(ctx); }
   };
   r.stop = () => { if (r.state === 'inactive') return; r.state = 'inactive'; node.port.postMessage('flush'); };
@@ -493,7 +586,7 @@ async function startRecorder(sessionId, startedAt) {
       if (!window.MediaRecorder) throw new Error('this browser cannot record audio — use Chrome, Edge or Firefox');
       const mime = pickMime();
       const mr = new MediaRecorder(new MediaStream([mic]), { mimeType: mime || undefined, audioBitsPerSecond: 256000 });
-      mr.ondataavailable = (e) => { if (e.data && e.data.size) { ctx.queue.push({ seq: ctx.seq++, blob: e.data }); pump(ctx); } };
+      mr.ondataavailable = (e) => { if (e.data && e.data.size) enqueueChunk(ctx, e.data); };
       mr.onstop = () => { mic.stop(); ctx.stopping = true; pump(ctx); };
       mr.start(2000);
       recorder = mr;
@@ -501,6 +594,7 @@ async function startRecorder(sessionId, startedAt) {
     }
     ctx.offset = Math.max(0, Math.round(serverNow() - startedAt));
     recCtx = ctx; uploadCtxs.add(ctx);
+    disk.saveTrack(ctx);
     if (!recState.active || recState.sessionId !== sessionId) recorder.stop(); // stopped while we were starting
   } catch (e) {
     toast('Recording failed to start: ' + (e.message || e));
@@ -517,8 +611,11 @@ async function pump(ctx) {
     try {
       const r = await fetch('/api/rec/chunk?' + q, { method: 'POST', headers: headers({ 'Content-Type': 'application/octet-stream' }), body: item.blob });
       await r.text().catch(() => {});
-      if (!r.ok && r.status !== 409) throw new Error(r.status);
+      // 400/404/409: the server can't take this chunk (e.g. the session was deleted) — drop it, don't retry forever
+      if (!r.ok && ![400, 404, 409].includes(r.status)) throw new Error(r.status);
       ctx.queue.shift(); delay = 1000;
+      if (item.saved) await item.saved;
+      disk.dropChunk(ctx.track, item.seq);
     } catch {
       updateUploadState();
       await new Promise((res) => setTimeout(res, delay)); delay = Math.min(delay * 2, 15000);
@@ -529,6 +626,8 @@ async function pump(ctx) {
     try {
       await fetch(`/api/rec/finish?session=${ctx.session}&track=${ctx.track}`, { method: 'POST', headers: headers() });
       ctx.finished = true; uploadCtxs.delete(ctx);
+      disk.dropTrack(ctx.track);
+      if (ctx.recovered) toast('Audio saved from your last session has been uploaded ✓', 6000);
     } catch { ctx.busy = false; setTimeout(() => pump(ctx), 3000); return; }
   }
   ctx.busy = false;
@@ -549,7 +648,8 @@ function updateUploadState() {
   // Also show it on the join screen, for someone who just left or was removed mid-recording
   const lob = $('#lobbyUpload');
   if (lob) {
-    if (!joined && uploadCtxs.size) { lob.hidden = false; lob.className = 'upload-state warn'; lob.textContent = 'Finishing your audio upload — keep this tab open…'; }
+    const recovering = [...uploadCtxs].some((c) => c.recovered);
+    if (!joined && uploadCtxs.size) { lob.hidden = false; lob.className = 'upload-state warn'; lob.textContent = recovering ? `Uploading audio saved from your last session (${pendingUploads() * 2}s left) — keep this tab open…` : 'Finishing your audio upload — keep this tab open…'; }
     else if (!joined && recCtx) { lob.hidden = false; lob.className = 'upload-state ok'; lob.textContent = 'All your recorded audio is saved ✓'; }
     else lob.hidden = true;
   }
@@ -602,6 +702,66 @@ function applyRec(r, initial) {
   updateUploadState();
   refreshRecordings();
 }
+
+// ---------- live stream ----------
+// Who's listening on the public page — hosts can invite any of them on air
+let listenerInfo = { count: 0, list: [] };
+function setListeners(info) {
+  listenerInfo = typeof info === 'number' ? { count: info, list: [] } : (info || { count: 0, list: [] });
+  const n = listenerInfo.count;
+  const el = $('#listenerCount');
+  el.textContent = `🎧 ${n} listening`;
+  el.hidden = !(liveState.active || n > 0);
+  const box = $('#listenerPanel');
+  box.hidden = !n;
+  $('#listenerHead').textContent = `🎧 Listening now (${n})`;
+  $('#listenerList').innerHTML = listenerInfo.list.map((l) => `<div class="lrow"><span>${esc(l.name)}</span>${
+    me.admin ? (l.invited ? '<span class="small muted">invited…</span>' : `<button class="btn tiny" data-invite="${esc(l.id)}" data-name="${esc(l.name)}">Invite on air</button>`) : ''}</div>`).join('');
+}
+async function inviteListener(id, name) {
+  if (!confirm(`Invite ${name} on air?\n\nThey'll get a button to join the studio with their mic (and camera if they want). Their voice goes into the live stream and gets its own recorded track.`)) return;
+  try { await post('/api/invite-listener', { listenerId: id }); } catch (e) { toast(e.message); }
+}
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-invite]'); if (b) inviteListener(b.dataset.invite, b.dataset.name); });
+let liveState = { active: false };
+let invitedBy = '';
+const liveUrl = () => location.origin + '/live/stream.m3u8';
+function applyLive(s, initial) {
+  const was = liveState.active;
+  liveState = s || { active: false };
+  const on = !!liveState.active;
+  $('#liveBadge').hidden = !on;
+  $('#listenerCount').hidden = !on;
+  const b = $('#liveBtn');
+  b.hidden = !me.admin;
+  $('#adminLink').hidden = !me.admin;
+  b.classList.toggle('on', on);
+  b.textContent = on ? '■ End live' : '📡 Go live';
+  $('#liveUrl').value = liveUrl();
+  document.querySelector('.live-box').classList.toggle('on', on);
+  $('#liveStatus').innerHTML = on
+    ? `<b style="color:#ffb4b6">● Live now</b> — started by ${esc(liveState.by)}. Listeners hear the room about 20–30 seconds behind.`
+    : 'Not live. A host can click <b>📡 Go live</b> to stream everyone\'s voices and shared MP3s.';
+  if (!initial && on !== was) {
+    const msg = on ? `📡 ${liveState.by} started the live stream — you're on air` : `Live stream ended by ${liveState.stoppedBy || 'a host'}`;
+    toast(msg, 5000); chatLine(null, msg);
+  }
+}
+$('#liveBtn').onclick = async () => {
+  try {
+    if (liveState.active) {
+      if (!confirm('End the live stream? Recording keeps going.')) return;
+      await post('/api/live/stop', {});
+    } else {
+      if (!confirm('Go live?\n\nEveryone\'s voices and any MP3s you play will be streamed publicly (YouTube is not included). This also starts recording if it isn\'t already.\n\nPlayback URL for RSS.com:\n' + liveUrl())) return;
+      await post('/api/live/start', {});
+    }
+  } catch (e) { toast('Live: ' + e.message); }
+};
+$('#copyLive').onclick = async () => {
+  try { await navigator.clipboard.writeText(liveUrl()); toast('Playback URL copied'); }
+  catch { $('#liveUrl').select(); toast('Press Ctrl+C to copy'); }
+};
 
 $('#pauseBtn').onclick = async () => {
   if (!me.id || !recState.active) return;
@@ -885,10 +1045,30 @@ function uploadFile(file) {
 }
 
 // ---------- chat ----------
-function chatLine(name, text) {
+function chatLine(name, text, opts = {}) {
   const log = $('#chatLog');
   const d = document.createElement('div');
-  if (name) { d.innerHTML = `<span class="who">${esc(name)}</span>`; d.append(document.createTextNode(text)); }
+  if (name && opts.listener) {
+    d.className = 'listener-msg';
+    d.innerHTML = `<span class="who">🎧 ${esc(name)}</span>`;
+    d.append(document.createTextNode(text));
+    if (me.admin && opts.listenerId) {
+      const inv = document.createElement('button');
+      inv.className = 'btn tiny invite-listener'; inv.textContent = 'Invite on air';
+      inv.onclick = () => inviteListener(opts.listenerId, name);
+      d.append(inv);
+    }
+    if (me.admin && opts.msgId) {
+      const btn = document.createElement('button');
+      btn.className = 'btn tiny ghost block-listener'; btn.textContent = 'Block';
+      btn.title = 'Block this listener from chat';
+      btn.onclick = async () => {
+        if (!confirm(`Block ${name} from listener chat?`)) return;
+        try { await post('/api/block-listener', { msgId: opts.msgId }); btn.remove(); } catch (e) { toast(e.message); }
+      };
+      d.append(btn);
+    }
+  } else if (name) { d.innerHTML = `<span class="who">${esc(name)}</span>`; d.append(document.createTextNode(text)); }
   else { d.className = 'sys'; d.textContent = text; }
   log.appendChild(d); log.scrollTop = log.scrollHeight;
   if (name && document.querySelector('.tab.active').dataset.tab !== 'chat') $('#chatDot').hidden = false;
@@ -932,17 +1112,43 @@ $('#lobbyRecBtn').onclick = async () => {
 };
 $('#backBtn').onclick = () => { $('#recsScreen').hidden = true; $('#lobby').hidden = false; };
 
+// The accent color is set by the installer; pick dark or light text for buttons so it stays readable
+function applyAccent(hex) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex || '')) return;
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const root = document.documentElement.style;
+  root.setProperty('--accent', hex);
+  root.setProperty('--accent-ink', lum > 0.18 ? '#111209' : '#ffffff');
+  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(',');
+  root.setProperty('--accent-rgb', rgb);
+}
+
 (async function init() {
   try { cfg = { ...cfg, ...(await (await fetch('/api/config')).json()) }; } catch {}
   document.title = cfg.roomName;
+  $('#lobbyLogo').alt = cfg.roomName + ' logo';
+  applyAccent(cfg.accent);
   $('#roomTitle').textContent = cfg.roomName; $('#roomTitle2').textContent = cfg.roomName;
   $('#roomInfo').textContent = `Up to ${cfg.maxPeers} people · every voice recorded on its own track`;
   $('#keyRow').hidden = !cfg.needsKey;
   $('#keyInput').value = roomKey;
   $('#nameInput').value = store.get('ps.name') || '';
+  // Invited on air from the listen page: the invite works as a one-time pass instead of the room password
+  const q = new URLSearchParams(location.search);
+  if (/^inv_[a-f0-9]{32}$/.test(q.get('invite') || '')) {
+    invitedBy = q.get('by') || 'The hosts';
+    roomKey = q.get('invite');
+    $('#keyRow').hidden = true; $('#lobbyRecBtn').hidden = true;
+    $('#nameInput').value = (q.get('name') || '').slice(0, 40);
+    $('#inviteBanner').hidden = false;
+    $('#inviteBanner').textContent = `🎙 ${invitedBy} invited you on the show! Check your mic and camera, then join. Headphones help stop echo.`;
+    history.replaceState(null, '', '/'); // don't leave the pass in the address bar
+  }
   $('#headphones').checked = store.get('ps.hp') === '1';
   $('#noiseSup').checked = store.get('ps.ns') !== '0';
   $('#quality').value = store.get('ps.quality') || 'lossless';
   if (!window.isSecureContext) { $('#lobbyMsg').textContent = 'This page must be opened over https:// for the camera and mic to work.'; return; }
   startPreview();
+  recoverLeftovers();
 })();
