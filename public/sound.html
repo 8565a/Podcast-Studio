@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Sound board</title>
+<link rel="icon" href="/brand/favicon">
+<link rel="apple-touch-icon" href="/brand/apple-touch-icon">
+<link rel="stylesheet" href="/style.css">
+<style>
+  body { min-height: 100vh; }
+  .sb { max-width: 1100px; margin: 0 auto; padding: 16px 16px 48px; display: grid; gap: 16px; }
+  .sb-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .sb-head img { height: 38px; width: auto; }
+  .sb-head h1 { font-size: 20px; }
+  .sb-head .spacer { flex: 1; }
+  .pill { font: 700 12px system-ui, sans-serif; letter-spacing: .04em; padding: 4px 10px; border-radius: 99px; background: var(--bg3); color: var(--muted); white-space: nowrap; }
+  .pill.red { background: var(--rec); color: #fff; }
+  .pill.acc { background: var(--accent); color: var(--accent-ink); }
+  .bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .stop-all { background: var(--rec); border-color: var(--rec); color: #fff; font-weight: 700; }
+  .btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .hint { font-size: 13px; color: var(--muted); }
+
+  .pads { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+  .pad { position: relative; aspect-ratio: 1; border-radius: 18px; border: 0; cursor: pointer; color: #fff;
+         background: var(--c, #8a9a4b); display: grid; place-items: center; align-content: center; gap: 6px; padding: 12px;
+         font: 700 18px/1.2 system-ui, sans-serif; text-align: center; text-shadow: 0 1px 2px rgba(0,0,0,.45);
+         box-shadow: inset 0 -6px 0 rgba(0,0,0,.25), 0 4px 14px rgba(0,0,0,.35); transition: transform .06s, filter .15s; user-select: none; -webkit-tap-highlight-color: transparent; overflow: hidden; }
+  .pad:hover { filter: brightness(1.08); }
+  .pad:active, .pad.hit { transform: translateY(3px) scale(.98); box-shadow: inset 0 -2px 0 rgba(0,0,0,.25), 0 2px 6px rgba(0,0,0,.35); }
+  .pad.hit::after { content: ''; position: absolute; inset: 0; background: rgba(255,255,255,.35); animation: flash .45s ease-out forwards; }
+  @keyframes flash { to { opacity: 0; } }
+  .pad .emo { font-size: 44px; line-height: 1; text-shadow: none; }
+  .pad .lbl { word-break: break-word; }
+  .pad .key { position: absolute; left: 10px; top: 8px; font: 700 12px ui-monospace, Menlo, monospace; opacity: .7; }
+  .pad .edit-tag { position: absolute; right: 8px; top: 8px; font: 600 11px system-ui, sans-serif; background: rgba(0,0,0,.45); padding: 2px 8px; border-radius: 99px; }
+  .pad.add { background: transparent; border: 2px dashed var(--line); color: var(--muted); box-shadow: none; text-shadow: none; }
+  .pad.add:hover { border-color: var(--accent); color: var(--text); }
+  .empty { text-align: center; padding: 30px 10px; color: var(--muted); }
+
+  .dialog .field { display: grid; gap: 4px; margin-bottom: 10px; }
+  .swatches { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .swatch { width: 30px; height: 30px; border-radius: 8px; border: 2px solid transparent; cursor: pointer; }
+  .swatch.sel { border-color: #fff; }
+  .swatches input[type=color] { width: 34px; height: 34px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: none; }
+  .row2 { display: flex; gap: 8px; align-items: center; }
+  .row2 input[type=range] { flex: 1; accent-color: var(--accent); }
+  .err { color: #ffb4b6; font-size: 13px; min-height: 1em; margin: 0; }
+  .login { max-width: 380px; margin: 12vh auto 0; background: var(--bg2); border: 1px solid var(--line); border-radius: 14px; padding: 22px; display: grid; gap: 12px; }
+  .toast-lite { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--bg3); border: 1px solid var(--line); padding: 8px 14px; border-radius: 10px; font-size: 14px; }
+  @media (hover: none) { #hint { display: none; } }
+  @media (max-width: 520px) { .pads { grid-template-columns: repeat(2, 1fr); gap: 10px; } .pad .emo { font-size: 36px; } .pad { font-size: 16px; } }
+</style>
+</head>
+<body>
+
+<section id="loginView" hidden>
+  <form class="login" id="loginForm">
+    <div class="sb-head"><img src="/brand/logo" alt=""><h1>Sound board</h1></div>
+    <label>Host password<input id="pw" type="password" autocomplete="current-password" autofocus></label>
+    <button class="btn primary big">Sign in</button>
+    <p id="loginMsg" class="err" role="alert"></p>
+  </form>
+</section>
+
+<main id="board" class="sb" hidden>
+  <header class="sb-head">
+    <img src="/brand/logo" alt="">
+    <h1><span id="studioName">Studio</span> · Sound board</h1>
+    <span id="status" class="pill">…</span>
+    <span class="spacer"></span>
+    <button class="btn ghost" id="signOut">Sign out</button>
+  </header>
+  <div class="bar">
+    <button class="btn stop-all big" id="stopAll">■ Stop all sounds</button>
+    <button class="btn" id="editToggle">✏️ Edit buttons</button>
+    <label class="check" title="Normally sounds play for everyone in the studio, not on this device"><input type="checkbox" id="localPlay"> Also play on this device</label>
+    <span class="hint" id="hint">Keys 1–9 press the first nine buttons. Space stops everything.</span>
+  </div>
+  <div class="pads" id="pads"></div>
+</main>
+
+<dialog id="soundDialog" class="dialog">
+  <form method="dialog" id="soundForm">
+    <h2 id="dlgTitle">Add a sound</h2>
+    <div class="field"><label>Sound file<input type="file" id="fFile" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac"></label>
+      <small class="muted" id="fFileNote">MP3, WAV, OGG, M4A, AAC or FLAC, up to 25 MB.</small></div>
+    <div class="field"><label>Label<input id="fLabel" maxlength="40" placeholder="e.g. Rimshot"></label></div>
+    <div class="field"><label>Emoji (optional)<input id="fEmoji" maxlength="8" placeholder="🥁"></label></div>
+    <div class="field"><label>Color</label><div class="swatches" id="swatches"></div></div>
+    <div class="field"><label>Volume</label><div class="row2"><input type="range" id="fVol" min="0" max="200" step="5" value="100"><span id="fVolTxt" class="mono small">100%</span></div></div>
+    <p id="dlgErr" class="err"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn primary" id="dlgSave">Save</button>
+      <button type="button" class="btn" id="dlgPreview">▶ Preview here</button>
+      <button value="cancel" class="btn ghost">Cancel</button>
+    </div>
+    <div class="dialog-actions" id="dlgEditOnly">
+      <button type="button" class="btn ghost" id="dlgLeft">← Move</button>
+      <button type="button" class="btn ghost" id="dlgRight">Move →</button>
+      <span class="spacer" style="flex:1"></span>
+      <button type="button" class="btn danger" id="dlgDelete">Delete button</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="/sound.js"></script>
+</body>
+</html>

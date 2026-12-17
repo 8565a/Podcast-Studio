@@ -14,6 +14,9 @@ You can set the web address, studio name, logo, accent color and passwords when 
   - pause and resume for everyone
   - noise reduction for fans and AC
   - survives dropped internet, crashes and power cuts
+- 🎛 **Sound board**
+  - big buttons at `/sound`, locked with the host password, for stingers, rimshots and laugh tracks
+  - presses play for everyone in the studio, into the live stream, and onto their own recorded track
 - 🎵 **Shared media**
   - play YouTube videos or MP3s for everyone, in sync
   - every MP3 also gets its own stereo track in the recording
@@ -49,6 +52,9 @@ You can set the web address, studio name, logo, accent color and passwords when 
 <tr>
 <td width="50%"><img src="docs/07-listener-chat.png" alt="Studio during a live show: listener count, a listener's message with Invite on air and Block buttons"><br><sub><b>Live show:</b> listener count, listener messages, and <b>Invite on air</b></sub></td>
 <td width="50%" align="center"><img src="docs/08-on-air-invite.png" alt="The listen page on a phone showing an invitation to join the show" width="60%"><br><sub><b>Listen page:</b> a listener being invited on the show</sub></td>
+</tr>
+<tr>
+<td colspan="2"><img src="docs/09-sound-board.png" alt="Sound board with big colored buttons: rimshot, airhorn, crowd laugh"><br><sub><b>Sound board</b> at <code>/sound</code>: tap a button and it plays in the studio, the live stream and the recording</sub></td>
 </tr>
 <tr>
 <td colspan="2"><img src="docs/06-admin-panel.png" alt="Admin panel with status, people, logo, settings and recordings"><br><sub><b>Admin panel</b> at <code>/admin</code>: status, people, logo, settings and recordings</sub></td>
@@ -134,6 +140,22 @@ Open `https://your-address/admin` and sign in with the **host password**. Hosts 
 
 The panel needs a host password to be set. After 5 wrong tries from one internet address it locks that address out for 15 minutes, and the room password locks out after 20 wrong tries. Sign-ins last 12 hours.
 
+## Sound board
+
+Open `https://your-address/sound` on any device (a tablet works great) and sign in with the **host password**. Hosts also see a **🎛 Sound board ↗** link at the top of the studio.
+
+1. Click **✏️ Edit buttons**, then **＋ Add sound**. Pick a sound file (MP3, WAV, OGG, M4A, AAC or FLAC, up to 25 MB), then give it a label, an emoji, a color and a volume. **▶ Preview here** plays it only on your device.
+2. Click **✓ Done editing**, then tap a button to play it.
+
+- **Everyone in the studio hears it**, through their own speakers or headphones.
+- **While recording,** each press goes onto a separate **🎛 Sound board** track in the Recordings tab, placed exactly when it was pressed and lined up with the voices from 0:00. Presses during a recording pause aren't recorded.
+- **While live,** presses go into the stream too.
+- **Stop all sounds** (or Space) cuts off anything still playing, in the room, the stream and the recording.
+- Pressing a button again while it's still playing layers a second copy on top.
+- A volume above 100% makes the sound louder in the recording and stream, but in the studio it plays at 100% at most.
+- Leave **Also play on this device** off if the sound board device is in the same room as a studio mic, or you'll hear it twice.
+- Deleting a button never breaks older recordings, because each recording keeps its own copy of the sounds it used.
+
 ## Changing things later
 
 The easiest way is the admin panel above. You can also run the installer again with only what you want to change. A change made either way replaces the one before it. Everything else, including your recordings, is kept:
@@ -174,6 +196,7 @@ After any change, do a hard refresh in your browser (Ctrl+F5, or Cmd+Shift+R on 
 | **Shared audio track** | Every MP3 played during a recording is rebuilt as its own stereo track, placed exactly where it played. YouTube can't be captured, so the Recordings tab lists when each video played, with links. |
 | **Noise reduction** | Live: the "Reduce background noise" option filters fans and AC. On downloads: Off / Light / Strong, tuned to each track's own noise level. Originals are never changed. |
 | **Live streaming** | A host clicks **📡 Go live**, and the server mixes every voice plus any MP3 you play into one public stream at `https://your-address/live/stream.m3u8`. That's the **Playback URL** that RSS.com Live Episodes and other Podcasting 2.0 apps ask for. Listeners can also tune in at `https://your-address/listen`. |
+| **Sound board** | `/sound`, locked with the host password. Big square buttons you can add, name, color, give an emoji and a volume, reorder, and upload sounds to. A press plays the sound for everyone in the studio and in the live stream, and puts it on a separate **🎛 Sound board** track in the recording, lined up with the voices. Keys 1–9 press the first nine buttons, and **Stop all** (or Space) cuts everything off. |
 | **Listener chat and on-air invites** | Listeners on `/listen` enter a name and can message the hosts while you're live. Hosts can **Invite on air** any listener: they join the studio with one tap, no password needed, and their voice goes into the stream and the recording. |
 | **Host controls** | Hosts can **Remove** a guest who's done, or **Remove & block** someone for 15 minutes. Removed guests' audio is kept. |
 | **Admin panel** | `/admin`, locked with the host password. See who's in the room, remove, block and unblock people, change the name, color, passwords and limits live, upload a logo, manage recordings and disk space, and end the stream. |

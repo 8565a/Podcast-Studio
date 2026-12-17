@@ -63,6 +63,8 @@ const STARTED_AT = Date.now();
 const REC_DIR = path.join(DATA_DIR, 'recordings');
 const MEDIA_DIR = path.join(DATA_DIR, 'media');
 const CACHE_DIR = path.join(DATA_DIR, 'cache');
+const SOUNDS_DIR = path.join(DATA_DIR, 'sounds'); // sound board files + sounds.json
+fs.mkdirSync(SOUNDS_DIR, { recursive: true });
 fs.mkdirSync(CACHE_DIR, { recursive: true });
 fs.mkdirSync(REC_DIR, { recursive: true });
 fs.mkdirSync(MEDIA_DIR, { recursive: true });
@@ -252,7 +254,8 @@ async function listRecordings() {
     const shared = segs.filter((s) => s.kind === 'mp3');
     const youtube = segs.filter((s) => s.kind === 'youtube').map((s) => ({ title: s.title || s.src, src: s.src, at: editedTime(m, s.start), length: s.end - s.start, from: s.pos }));
     out.push({ id: d, startedAt: m.startedAt, stoppedAt: m.stoppedAt, pausedMs: pausedTotal, pauses: (m.pauses || []).length, active: rec.active && rec.sessionId === d, tracks,
-      shared: shared.length ? { count: new Set(shared.map((s) => s.src)).size, titles: [...new Set(shared.map((s) => s.title || s.src))] } : null, youtube });
+      shared: shared.length ? { count: new Set(shared.map((s) => s.src)).size, titles: [...new Set(shared.map((s) => s.title || s.src))] } : null, youtube,
+      soundboard: (m.sfx || []).filter((e) => e.kind === 'play').length });
   }
   return out;
 }
@@ -476,19 +479,34 @@ function editedTime(m, at) {
   return at - closePauses(m.pauses, m.stoppedAt ? m.stoppedAt - m.startedAt : 1e12).reduce((s, x) => s + Math.max(0, Math.min(at, x.end) - x.start), 0);
 }
 
-async function renderShared(req, res, session, m, format) {
+// Sound board presses in the recording: [{ start, end, file, volume }]
+function sfxSegments(m, totalMs, dir) {
+  const ev = m.sfx || []; const out = [];
+  for (let i = 0; i < ev.length; i++) {
+    const e = ev[i]; if (e.kind !== 'play') continue;
+    const stop = ev.slice(i + 1).find((x) => x.kind === 'stop');
+    const end = Math.min(stop ? stop.at : totalMs, totalMs);
+    if (end - e.at < 20) continue;
+    const own = path.join(dir, 'sfx-' + e.file);
+    const file = fs.existsSync(own) ? own : path.join(SOUNDS_DIR, e.file);
+    if (fs.existsSync(file)) out.push({ start: e.at, end, pos: 0, file, volume: e.volume ?? 1 });
+  }
+  return out;
+}
+
+async function renderShared(req, res, session, m, format, which = 'shared-audio') {
   if (!HAS_FFMPEG) { res.writeHead(501); return res.end('ffmpeg is not installed on the server'); }
   if (activeConversions >= MAX_CONVERSIONS) { res.writeHead(503, { 'Retry-After': '10' }); return res.end('Server is busy converting other tracks; try again in a moment.'); }
   const ext = format === 'flac' ? 'flac' : 'wav';
-  const outName = `${session}_shared-audio.${ext}`;
+  const outName = `${session}_${which}.${ext}`;
   const out = path.join(CACHE_DIR, outName);
   if (m.stoppedAt && fs.existsSync(out)) return serveFile(req, res, out, { download: outName });
   activeConversions++;
   const totalMs = (m.stoppedAt || Date.now()) - m.startedAt;
   const dir = path.join(REC_DIR, session);
-  const segs = mediaSegments(m, totalMs).filter((s) => s.kind === 'mp3').map((s) => {
+  const segs = which === 'soundboard' ? sfxSegments(m, totalMs, dir) : mediaSegments(m, totalMs).filter((s) => s.kind === 'mp3').map((s) => {
     const own = path.join(dir, 'media-' + s.src);
-    return { ...s, file: fs.existsSync(own) ? own : path.join(MEDIA_DIR, s.src) };
+    return { ...s, file: fs.existsSync(own) ? own : path.join(MEDIA_DIR, s.src), volume: 1 };
   }).filter((s) => fs.existsSync(s.file));
   const total = (totalMs / 1000).toFixed(3);
   const args = ['-hide_banner', '-loglevel', 'error'];
@@ -499,7 +517,7 @@ async function renderShared(req, res, session, m, format) {
   } else {
     segs.forEach((s, i) => {
       args.push('-ss', s.pos.toFixed(3), '-t', ((s.end - s.start) / 1000).toFixed(3), '-i', s.file);
-      parts.push(`[${i}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay=${Math.round(s.start)}|${Math.round(s.start)}[s${i}]`);
+      parts.push(`[${i}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${(s.volume ?? 1).toFixed(2)},adelay=${Math.round(s.start)}|${Math.round(s.start)}[s${i}]`);
     });
     parts.push(segs.length > 1 ? `${segs.map((_, i) => `[s${i}]`).join('')}amix=inputs=${segs.length}:normalize=0:duration=longest[m]` : '[s0]anull[m]');
   }
@@ -531,6 +549,7 @@ const live = (() => {
   const state = { active: false, startedAt: 0, by: '' };
   const tracks = new Map();   // key -> { blocks: [{start, data(Float32 mono)}], next, dec }
   let music = null;           // { blocks: [{start, data(Float32 stereo interleaved)}], next, dec }
+  const sfx = [];             // sound board presses currently sounding: same shape as music, plus vol
   let enc = null, timer = null, outPos = 0;
 
   const sessionSample = (ms) => Math.round(ms * SR / 1000);
@@ -604,6 +623,14 @@ const live = (() => {
       }
       music.blocks = music.blocks.filter((b) => b.start + b.frames > to);
     }
+    for (const s of sfx) {
+      for (const b of s.blocks) {
+        const st = Math.max(from, b.start), e = Math.min(to, b.start + b.frames);
+        for (let i = st; i < e; i++) { out[(i - from) * 2] += b.data[(i - b.start) * 2] * s.vol; out[(i - from) * 2 + 1] += b.data[(i - b.start) * 2 + 1] * s.vol; }
+      }
+      s.blocks = s.blocks.filter((b) => b.start + b.frames > to);
+    }
+    for (let i = sfx.length - 1; i >= 0; i--) if (sfx[i].done && !sfx[i].blocks.length) sfx.splice(i, 1);
     outPos = to;
     if (enc && enc.stdin.writable) enc.stdin.write(Buffer.from(out.buffer));
   }
@@ -637,7 +664,24 @@ const live = (() => {
   }
   // clean up decoders when a recording session ends
   setInterval(() => { if (!rec.active && tracks.size) { for (const t of tracks.values()) if (t.dec) t.dec.kill('SIGKILL'); tracks.clear(); if (music && music.dec) music.dec.kill('SIGKILL'); music = null; } }, 5000);
-  return { state, feed, endTrack, mediaChanged, start, stop };
+  function playSfx(file, vol) {
+    if (!state.active || !rec.active || !fs.existsSync(file)) return;
+    const s = { blocks: [], next: nowSample(), dec: null, rest: Buffer.alloc(0), vol, done: false };
+    s.dec = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', file, '-vn', '-t', '120', '-f', 'f32le', '-ac', '2', '-ar', String(SR), 'pipe:1'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    s.dec.stdout.on('data', (d) => {
+      const all = Buffer.concat([s.rest, d]); const n = Math.floor(all.length / 8); s.rest = all.subarray(n * 8);
+      const f = new Float32Array(n * 2); for (let i = 0; i < n * 2; i++) f[i] = all.readFloatLE(i * 4);
+      s.blocks.push({ start: s.next, data: f, frames: n }); s.next += n;
+    });
+    s.dec.on('close', () => { s.done = true; });
+    sfx.push(s);
+    if (sfx.length > 12) { const old = sfx.shift(); if (old.dec) old.dec.kill('SIGKILL'); } // keep it bounded
+  }
+  function stopSfx() {
+    const at = nowSample();
+    for (const s of sfx) { if (s.dec) s.dec.kill('SIGKILL'); s.done = true; s.blocks = s.blocks.filter((b) => b.start < at).map((b) => (b.start + b.frames > at ? { ...b, frames: at - b.start } : b)); }
+  }
+  return { state, feed, endTrack, mediaChanged, start, stop, playSfx, stopSfx };
 })();
 
 // ---------- shared media ----------
@@ -762,6 +806,83 @@ async function installLogo(src, isSvg) {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 
+// ---------- sound board (/sound) ----------
+// Big buttons that play a sound for everyone in the room, into the live stream if live,
+// and onto a separate "Sound board" track in the recording (placed exactly when pressed).
+const SOUNDS_FILE = path.join(SOUNDS_DIR, 'sounds.json');
+let sounds = []; try { sounds = JSON.parse(fs.readFileSync(SOUNDS_FILE, 'utf8')); } catch {}
+function saveSounds() { fs.writeFileSync(SOUNDS_FILE + '.tmp', JSON.stringify(sounds, null, 2)); fs.renameSync(SOUNDS_FILE + '.tmp', SOUNDS_FILE); }
+const publicSounds = () => sounds.map(({ id, label, emoji, color, file, volume }) => ({ id, label, emoji, color, file, volume }));
+function announceSounds() { broadcast('sounds', publicSounds()); }
+const SOUND_EXTS = ['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac', '.webm', '.opus'];
+function cleanSoundFields(b, s) {
+  if (b.label != null) s.label = String(b.label).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 40) || 'Sound';
+  if (b.emoji != null) s.emoji = String(b.emoji).replace(/[<>]/g, '').trim().slice(0, 8);
+  if (b.color != null && /^#[0-9a-f]{6}$/i.test(b.color)) s.color = b.color;
+  if (b.volume != null) { const v = Number(b.volume); if (v >= 0 && v <= 2) s.volume = Math.round(v * 100) / 100; }
+  return s;
+}
+async function saveSoundUpload(req) {
+  const name = String(req.headers['x-filename'] || 'sound.mp3').toLowerCase();
+  const ext = path.extname(name);
+  if (!SOUND_EXTS.includes(ext)) throw new Error('Use an MP3, WAV, OGG, M4A, AAC or FLAC file.');
+  let body; try { body = await readBody(req, 25 * 1024 * 1024); } catch { throw new Error('Sound files must be under 25 MB.'); }
+  if (!body.length) throw new Error('That file is empty.');
+  const file = crypto.randomBytes(8).toString('hex') + ext;
+  fs.writeFileSync(path.join(SOUNDS_DIR, file), body);
+  return file;
+}
+async function handleSoundboard(req, res, url, p) {
+  if (p === '/api/admin/sound/list' && req.method === 'GET') return json(res, 200, { sounds: publicSounds(), rec: { active: rec.active, paused: rec.paused }, live: live.state.active, peers: peers.size });
+  if (p === '/api/admin/sound/add' && req.method === 'POST') {
+    if (sounds.length >= 60) return json(res, 400, { error: 'That\'s 60 buttons already — delete some first.' });
+    let file; try { file = await saveSoundUpload(req); } catch (e) { return json(res, 400, { error: e.message }); }
+    const meta = (() => { try { return JSON.parse(decodeURIComponent(String(req.headers['x-meta'] || '%7B%7D'))); } catch { return {}; } })();
+    const s = cleanSoundFields(meta, { id: crypto.randomBytes(6).toString('hex'), label: 'Sound', emoji: '', color: '#8a9a4b', volume: 1, file });
+    sounds.push(s); saveSounds(); announceSounds();
+    return json(res, 200, { ok: true, sound: s });
+  }
+  const s = sounds.find((x) => x.id === url.searchParams.get('id'));
+  if (!s) return json(res, 404, { error: 'That button no longer exists.' });
+  if (p === '/api/admin/sound/update' && req.method === 'POST') {
+    if (String(req.headers['content-type'] || '').startsWith('application/json')) cleanSoundFields(await readJson(req), s);
+    else { // replacing the sound file itself
+      let file; try { file = await saveSoundUpload(req); } catch (e) { return json(res, 400, { error: e.message }); }
+      fs.rm(path.join(SOUNDS_DIR, s.file), { force: true }, () => {}); s.file = file;
+    }
+    saveSounds(); announceSounds();
+    return json(res, 200, { ok: true, sound: s });
+  }
+  if (p === '/api/admin/sound/delete' && req.method === 'POST') {
+    sounds = sounds.filter((x) => x !== s);
+    fs.rm(path.join(SOUNDS_DIR, s.file), { force: true }, () => {}); // recordings keep their own copy
+    saveSounds(); announceSounds();
+    return json(res, 200, { ok: true });
+  }
+  if (p === '/api/admin/sound/move' && req.method === 'POST') {
+    const i = sounds.indexOf(s); const j = Math.max(0, Math.min(sounds.length - 1, i + (url.searchParams.get('dir') === 'left' ? -1 : 1)));
+    sounds.splice(i, 1); sounds.splice(j, 0, s); saveSounds(); announceSounds();
+    return json(res, 200, { ok: true });
+  }
+  if (p === '/api/admin/sound/play' && req.method === 'POST') {
+    const at = rec.active ? Date.now() - rec.startedAt : null;
+    broadcast('sfx', { id: s.id, file: s.file, volume: s.volume, label: s.label });
+    if (rec.active && !rec.paused) {
+      const own = path.join(REC_DIR, rec.sessionId, 'sfx-' + s.file);
+      if (!fs.existsSync(own)) { try { fs.copyFileSync(path.join(SOUNDS_DIR, s.file), own); } catch {} }
+      withManifest(rec.sessionId, (m) => { (m.sfx = m.sfx || []).push({ at, kind: 'play', id: s.id, label: s.label, file: s.file, volume: s.volume }); }).catch(() => {});
+      live.playSfx(path.join(SOUNDS_DIR, s.file), s.volume);
+    }
+    return json(res, 200, { ok: true, recorded: rec.active && !rec.paused, live: live.state.active });
+  }
+  return json(res, 404, { error: 'not found' });
+}
+function stopAllSounds() {
+  broadcast('sfx-stop', {});
+  if (rec.active) withManifest(rec.sessionId, (m) => { (m.sfx = m.sfx || []).push({ at: Date.now() - rec.startedAt, kind: 'stop' }); }).catch(() => {});
+  live.stopSfx();
+}
+
 // ---------- admin panel API (/admin) ----------
 function saveOverrides(changes) {
   let cur = {}; try { cur = JSON.parse(fs.readFileSync(OVERRIDES_FILE, 'utf8')); } catch {}
@@ -867,6 +988,8 @@ async function handleAdmin(req, res, url, p) {
     return json(res, 200, { ok: true });
   }
   if (p === '/api/admin/live/stop' && req.method === 'POST') { live.stop('the admin'); return json(res, 200, live.state); }
+  if (p === '/api/admin/sound/stop' && req.method === 'POST') { stopAllSounds(); return json(res, 200, { ok: true }); }
+  if (p.startsWith('/api/admin/sound')) return handleSoundboard(req, res, url, p);
   if (p === '/api/admin/rec/stop' && req.method === 'POST') {
     if (rec.active) {
       const sid = rec.sessionId; const pauses = closePauses(rec.pauses, Date.now() - rec.startedAt);
@@ -888,6 +1011,7 @@ const server = http.createServer(async (req, res) => {
     // --- public, no auth ---
     if (p === '/api/config') return json(res, 200, publicConfig());
     if (p === '/admin' || p === '/admin/') return serveFile(req, res, path.join(PUBLIC_DIR, 'admin.html'));
+    if (p === '/sound' || p === '/sound/') return serveFile(req, res, path.join(PUBLIC_DIR, 'sound.html'));
     if (p.startsWith('/api/admin/')) return handleAdmin(req, res, url, p);
     // ---- public live stream (HLS) — this is the Playback URL for RSS.com / Podcasting 2.0 apps ----
     if (p === '/listen') return serveFile(req, res, path.join(PUBLIC_DIR, 'listen.html'));
@@ -919,7 +1043,7 @@ const server = http.createServer(async (req, res) => {
       return serveFile(req, res, path.join(PUBLIC_DIR, f));
     }
 
-    if (!p.startsWith('/api/') && !p.startsWith('/media/') && !p.startsWith('/rec/')) { res.writeHead(404); return res.end('Not found'); }
+    if (!p.startsWith('/api/') && !p.startsWith('/media/') && !p.startsWith('/rec/') && !p.startsWith('/sfx/')) { res.writeHead(404); return res.end('Not found'); }
     const lock = lockedOut(req);
     if (lock) return json(res, 429, { error: `Too many wrong passwords — try again in ${lock} minute${lock > 1 ? 's' : ''}.` });
     const usedPass = inviteFor(keyOf(req, url));
@@ -946,7 +1070,7 @@ const server = http.createServer(async (req, res) => {
       if (inv) { pendingInvites.delete(inv.listenerId); broadcast('chat-system', { text: `🎙 ${name} (listener) joined the show` }); }
       const others = [...peers.values()].map((x) => ({ id: x.id, name: x.name, mic: x.mic, cam: x.cam }));
       peers.set(id, peer);
-      send(peer, 'hello', { id, admin: peer.admin, listeners: { count: listenerCount(), list: listenerList() }, peers: others, media: { ...media, position: currentPosition(), updatedAt: Date.now() }, rec, live: live.state, iceServers: iceServers(id), serverTime: Date.now() });
+      send(peer, 'hello', { id, admin: peer.admin, listeners: { count: listenerCount(), list: listenerList() }, peers: others, media: { ...media, position: currentPosition(), updatedAt: Date.now() }, rec, live: live.state, sounds: publicSounds(), iceServers: iceServers(id), serverTime: Date.now() });
       broadcast('join', { id, name }, id);
       console.log(`[join] ${name} (${id}) — ${peers.size} in room`);
       const ping = setInterval(() => { try { res.write(': ping\n\n'); } catch {} }, 15000);
@@ -1093,6 +1217,12 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true });
     }
 
+    if (p.startsWith('/sfx/') && (req.method === 'GET' || req.method === 'HEAD')) {
+      const f = path.basename(decodeURIComponent(p.slice('/sfx/'.length)));
+      if (!/^[a-f0-9]{16}\.[a-z0-9]{2,5}$/.test(f)) { res.writeHead(404); return res.end(); }
+      MIME['.aac'] = 'audio/aac'; MIME['.opus'] = 'audio/ogg';
+      return serveFile(req, res, path.join(SOUNDS_DIR, f), { cache: 'private, max-age=86400' });
+    }
     if (p.startsWith('/media/') && (req.method === 'GET' || req.method === 'HEAD')) {
       const f = path.basename(decodeURIComponent(p.slice('/media/'.length)));
       if (f.endsWith('.json')) { res.writeHead(404); return res.end(); }
@@ -1198,7 +1328,7 @@ const server = http.createServer(async (req, res) => {
       if (!validSession(session)) { res.writeHead(404); return res.end(); }
       if (file === 'manifest.json') return serveFile(req, res, path.join(REC_DIR, session, file), { download: `${session}_manifest.json` });
       let m; try { m = JSON.parse(await fsp.readFile(path.join(REC_DIR, session, 'manifest.json'), 'utf8')); } catch { res.writeHead(404); return res.end(); }
-      if (file === 'shared-audio') return renderShared(req, res, session, m, url.searchParams.get('format'));
+      if (file === 'shared-audio' || file === 'soundboard') return renderShared(req, res, session, m, url.searchParams.get('format'), file);
       const t = m.tracks.find((x) => x.file === file);
       if (!t) { res.writeHead(404); return res.end('Not found'); }
       const format = url.searchParams.get('format') || 'original';

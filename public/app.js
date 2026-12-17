@@ -271,6 +271,7 @@ function connectEvents() {
     applyRec(d.rec, true);
     applyLive(d.live, true);
     setListeners(d.listeners || { count: 0, list: [] });
+    loadSounds(d.sounds || []);
     updateCount();
   });
   es.addEventListener('join', (e) => {
@@ -306,6 +307,9 @@ function connectEvents() {
   es.addEventListener('media', (e) => { const d = JSON.parse(e.data); applyMedia(d); });
   es.addEventListener('rec', (e) => applyRec(JSON.parse(e.data), false));
   es.addEventListener('live', (e) => applyLive(JSON.parse(e.data), false));
+  es.addEventListener('sounds', (e) => loadSounds(JSON.parse(e.data)));
+  es.addEventListener('sfx', (e) => playSfx(JSON.parse(e.data)));
+  es.addEventListener('sfx-stop', () => stopSfx());
   es.addEventListener('config', (e) => { // changed in the admin panel
     const c = JSON.parse(e.data); cfg = { ...cfg, ...c };
     document.title = c.roomName; $('#roomTitle').textContent = c.roomName; $('#roomTitle2').textContent = c.roomName;
@@ -735,6 +739,7 @@ function applyLive(s, initial) {
   const b = $('#liveBtn');
   b.hidden = !me.admin;
   $('#adminLink').hidden = !me.admin;
+  $('#soundLink').hidden = !me.admin;
   b.classList.toggle('on', on);
   b.textContent = on ? '■ End live' : '📡 Go live';
   $('#liveUrl').value = liveUrl();
@@ -824,6 +829,12 @@ function renderRecordings(el, list) {
       const base = `/rec/${s.id}/shared-audio`;
       extra += `<div class="track shared"><div class="track-name">🎵 Shared audio (MP3s)</div>
         <div class="muted small">${s.shared.titles.map(esc).join(', ')} — placed exactly where ${s.shared.count > 1 ? 'they' : 'it'} played · stereo${s.active ? ' · recording…' : ''}</div>
+        <div class="track-links"><a href="${esc(withKey(base + '?format=wav'))}" download>WAV</a><a href="${esc(withKey(base + '?format=flac'))}" download>FLAC</a></div></div>`;
+    }
+    if (s.soundboard && cfg.ffmpeg) {
+      const base = `/rec/${s.id}/soundboard`;
+      extra += `<div class="track shared"><div class="track-name">🎛 Sound board</div>
+        <div class="muted small">${s.soundboard} sound${s.soundboard > 1 ? 's' : ''} played — each placed exactly when its button was pressed · stereo${s.active ? ' · recording…' : ''}</div>
         <div class="track-links"><a href="${esc(withKey(base + '?format=wav'))}" download>WAV</a><a href="${esc(withKey(base + '?format=flac'))}" download>FLAC</a></div></div>`;
     }
     if (s.youtube && s.youtube.length) {
@@ -970,6 +981,31 @@ $('#mPlay').onclick = () => {
 $('#mSeek').addEventListener('input', () => { seeking = true; $('#mTime').textContent = fmt($('#mSeek').value); });
 $('#mSeek').addEventListener('change', () => { seeking = false; post('/api/media', { action: 'seek', position: parseFloat($('#mSeek').value) }).catch((e) => toast(e.message)); });
 $('#mStop').onclick = () => post('/api/media', { action: 'stop' }).catch((e) => toast(e.message));
+// ---------- sound board (buttons are pressed on /sound; everyone in the room hears them) ----------
+const sfxCache = new Map(); // id -> preloaded <audio>
+const sfxPlaying = new Set();
+function loadSounds(list) {
+  const keep = new Set();
+  for (const s of list) {
+    keep.add(s.id);
+    const src = withKey('/sfx/' + s.file);
+    const cur = sfxCache.get(s.id);
+    if (!cur || cur.dataset.src !== src) { const a = new Audio(); a.preload = 'auto'; a.src = src; a.dataset.src = src; sfxCache.set(s.id, a); }
+  }
+  for (const id of [...sfxCache.keys()]) if (!keep.has(id)) sfxCache.delete(id);
+}
+function playSfx(d) {
+  const src = withKey('/sfx/' + d.file);
+  let a = sfxCache.get(d.id);
+  if (!a || !a.paused) a = new Audio(src); // same button pressed again while it's still playing: overlap
+  else a.currentTime = 0;
+  a.volume = Math.max(0, Math.min(1, (d.volume ?? 1) * localVol / 100));
+  sfxPlaying.add(a);
+  a.onended = () => sfxPlaying.delete(a);
+  a.play().catch(() => { $('#unlockAudio').hidden = false; });
+}
+function stopSfx() { for (const a of sfxPlaying) { a.pause(); a.currentTime = 0; } sfxPlaying.clear(); }
+
 $('#mVol').addEventListener('input', () => {
   localVol = parseInt($('#mVol').value, 10); store.set('ps.vol', String(localVol));
   audio.volume = localVol / 100; if (yt && ytReady) yt.setVolume(localVol);
