@@ -13,6 +13,8 @@ You can set the web address, studio name, logo, accent color and passwords when 
   - tracks line up from 0:00 in any editor
   - pause and resume for everyone
   - noise reduction for fans and AC
+  - **automatic volume leveling:** every voice comes out at the same, podcast-standard loudness
+  - **Download all** gets every track of a session in one zip
   - survives dropped internet, crashes and power cuts
 - 🎛 **Sound board**
   - big buttons at `/sound`, locked with the host password, for stingers, rimshots and laugh tracks
@@ -194,13 +196,14 @@ After any change, do a hard refresh in your browser (Ctrl+F5, or Cmd+Shift+R on 
 | **Pause / Resume** | Pauses recording for everyone while the call keeps going. Nothing said while paused is recorded, and paused parts are cut from the downloads. |
 | **Shared MP3s and YouTube** | Anyone can play something for the whole room in sync, with each person setting their own volume. |
 | **Shared audio track** | Every MP3 played during a recording is rebuilt as its own stereo track, placed exactly where it played. YouTube can't be captured, so the Recordings tab lists when each video played, with links. |
+| **Volume leveling** | On by default for downloads ("Even out volume" in the Recordings tab). Each voice is smoothed so leaning back or getting loud evens out over a few seconds, then set to −19 LUFS, which mixes to about −16 LUFS, the podcast standard. Music and the sound board are set 2 dB lower. Gaps between sentences aren't boosted, so room noise isn't pumped up. The live stream gets a gentle leveler on the whole mix. Your originals are never changed; untick the box to download tracks at their recorded levels. |
 | **Noise reduction** | Live: the "Reduce background noise" option filters fans and AC. On downloads: Off / Light / Strong, tuned to each track's own noise level. Originals are never changed. |
 | **Live streaming** | A host clicks **📡 Go live**, and the server mixes every voice plus any MP3 you play into one public stream at `https://your-address/live/stream.m3u8`. That's the **Playback URL** that RSS.com Live Episodes and other Podcasting 2.0 apps ask for. Listeners can also tune in at `https://your-address/listen`. |
 | **Sound board** | `/sound`, locked with the host password. Big square buttons you can add, name, color, give an emoji and a volume, reorder, and upload sounds to. A press plays the sound for everyone in the studio and in the live stream, and puts it on a separate **🎛 Sound board** track in the recording, lined up with the voices. Keys 1–9 press the first nine buttons, and **Stop all** (or Space) cuts everything off. |
 | **Listener chat and on-air invites** | Listeners on `/listen` enter a name and can message the hosts while you're live. Hosts can **Invite on air** any listener: they join the studio with one tap, no password needed, and their voice goes into the stream and the recording. |
 | **Host controls** | Hosts can **Remove** a guest who's done, or **Remove & block** someone for 15 minutes. Removed guests' audio is kept. |
 | **Admin panel** | `/admin`, locked with the host password. See who's in the room, remove, block and unblock people, change the name, color, passwords and limits live, upload a logo, manage recordings and disk space, and end the stream. |
-| **Downloads** | Recordings tab in the room, or **Browse recordings** on the join screen, with the same password. |
+| **Downloads** | Recordings tab in the room, or **Browse recordings** on the join screen, with the same password. Download tracks one at a time, or use **⬇ Download all** (WAV or FLAC zip): every voice, the shared music and the sound board, all lined up from 0:00, plus a "How to use these tracks" note. |
 
 ## Tips for good recordings
 

@@ -815,7 +815,7 @@ function renderRecordings(el, list) {
       const ext = t.file.split('.').pop();
       const links = ext === 'pcm' ? [] : [`<a href="${esc(withKey(base))}" download>Original .${esc(ext)}</a>`];
       if (cfg.ffmpeg) {
-        const nr = nrParam(); const tag = nr ? ' (cleaned)' : '';
+        const nr = nrParam(); const tag = nr.includes('clean=') ? ' (cleaned)' : '';
         links.push(`<a href="${esc(withKey(base + '?format=wav' + nr))}" download>WAV${tag}</a>`);
         links.push(`<a href="${esc(withKey(base + '?format=flac' + nr))}" download>FLAC${tag}</a>`);
       }
@@ -829,13 +829,13 @@ function renderRecordings(el, list) {
       const base = `/rec/${s.id}/shared-audio`;
       extra += `<div class="track shared"><div class="track-name">🎵 Shared audio (MP3s)</div>
         <div class="muted small">${s.shared.titles.map(esc).join(', ')} — placed exactly where ${s.shared.count > 1 ? 'they' : 'it'} played · stereo${s.active ? ' · recording…' : ''}</div>
-        <div class="track-links"><a href="${esc(withKey(base + '?format=wav'))}" download>WAV</a><a href="${esc(withKey(base + '?format=flac'))}" download>FLAC</a></div></div>`;
+        <div class="track-links"><a href="${esc(withKey(base + '?format=wav' + (levelOn() ? '&level=1' : '')))}" download>WAV</a><a href="${esc(withKey(base + '?format=flac' + (levelOn() ? '&level=1' : '')))}" download>FLAC</a></div></div>`;
     }
     if (s.soundboard && cfg.ffmpeg) {
       const base = `/rec/${s.id}/soundboard`;
       extra += `<div class="track shared"><div class="track-name">🎛 Sound board</div>
         <div class="muted small">${s.soundboard} sound${s.soundboard > 1 ? 's' : ''} played — each placed exactly when its button was pressed · stereo${s.active ? ' · recording…' : ''}</div>
-        <div class="track-links"><a href="${esc(withKey(base + '?format=wav'))}" download>WAV</a><a href="${esc(withKey(base + '?format=flac'))}" download>FLAC</a></div></div>`;
+        <div class="track-links"><a href="${esc(withKey(base + '?format=wav' + (levelOn() ? '&level=1' : '')))}" download>WAV</a><a href="${esc(withKey(base + '?format=flac' + (levelOn() ? '&level=1' : '')))}" download>FLAC</a></div></div>`;
     }
     if (s.youtube && s.youtube.length) {
       extra += `<div class="track"><div class="track-name">▶ YouTube played <span class="muted small">(not recorded — add it in your editor)</span></div>
@@ -847,9 +847,16 @@ function renderRecordings(el, list) {
         <span class="spacer"></span>
         <a class="muted small" href="${esc(withKey(`/rec/${s.id}/manifest.json`))}" download title="Track names and start offsets">info</a>
         ${s.active ? '' : `<button class="btn tiny ghost" data-del-session="${esc(s.id)}">Delete</button>`}
-      </div>${tracks}${extra}</div>`;
+      </div>${cfg.zip && s.tracks.length ? `
+      <div class="all-row top"><span class="small">⬇ Download all${nrParam().includes('clean=') ? ' (cleaned)' : ''}${levelOn() ? ' (leveled)' : ''}:</span>
+        <a class="btn tiny primary" data-zip href="${esc(withKey(`/rec/${s.id}/all.zip?format=wav${nrParam()}`))}" download>WAV zip</a>
+        <a class="btn tiny" data-zip href="${esc(withKey(`/rec/${s.id}/all.zip?format=flac${nrParam()}`))}" download>FLAC zip</a>
+        <span class="muted small">every track, lined up from 0:00</span></div>` : ''}${tracks}${extra}</div>`;
   }).join('');
 }
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-zip]')) toast('Preparing your zip — for a long session this can take a few minutes before the download starts.', 7000);
+});
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-del-session]'); if (!b) return;
   if (!confirm('Delete this whole recording session for everyone? This cannot be undone.')) return;
@@ -1137,7 +1144,16 @@ document.querySelectorAll('.nr-select').forEach((sel) => {
     refreshRecordings();
   });
 });
-const nrParam = () => { const v = store.get('ps.nr') || 'off'; return v === 'off' ? '' : '&clean=' + v; };
+const levelOn = () => store.get('ps.level') !== '0'; // on unless turned off
+const nrParam = () => { const v = store.get('ps.nr') || 'off'; return (v === 'off' ? '' : '&clean=' + v) + (levelOn() ? '&level=1' : ''); };
+document.querySelectorAll('.lvl-check').forEach((c) => {
+  c.checked = levelOn();
+  c.addEventListener('change', () => {
+    store.set('ps.level', c.checked ? '1' : '0');
+    document.querySelectorAll('.lvl-check').forEach((o) => { o.checked = c.checked; });
+    refreshRecordings();
+  });
+});
 $('#lobbyRecBtn').onclick = async () => {
   if (cfg.needsKey) roomKey = $('#keyInput').value;
   const r = await fetch('/api/recordings', { headers: headers() });

@@ -93,15 +93,17 @@ async function refresh() {
   $('#recList').innerHTML = d.recordings.length ? d.recordings.map((r) => {
     const when = r.startedAt ? new Date(r.startedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : r.id;
     const length = r.stoppedAt ? dur((r.stoppedAt - r.startedAt - (r.pausedMs || 0)) / 1000) : 'in progress';
-    const tracks = r.tracks.map((t) => `<a href="/rec/${encodeURIComponent(r.id)}/${encodeURIComponent(t.file)}?format=wav" download>${esc(t.name)}</a>`).join(' · ');
+    const tracks = r.tracks.map((t) => `<a href="/rec/${encodeURIComponent(r.id)}/${encodeURIComponent(t.file)}?format=wav&level=1" download>${esc(t.name)}</a>`).join(' · ');
     return `<div class="rowi"><span class="grow"><b>${esc(when)}</b> ${r.active ? '<span class="pill red">LIVE</span>' : ''}
         <span class="small muted">· ${length} · ${r.tracks.length} track${r.tracks.length === 1 ? '' : 's'} · ${mb(r.bytes)}</span>
-        <br><span class="small">WAV: ${tracks || '<span class="muted">no audio</span>'}${r.shared ? ` · <a href="/rec/${encodeURIComponent(r.id)}/shared-audio?format=wav" download>🎵 Shared audio</a>` : ''}</span></span>
+        <br><span class="small">WAV: ${tracks || '<span class="muted">no audio</span>'}${r.shared ? ` · <a href="/rec/${encodeURIComponent(r.id)}/shared-audio?format=wav&level=1" download>🎵 Shared audio</a>` : ''}${r.soundboard ? ` · <a href="/rec/${encodeURIComponent(r.id)}/soundboard?format=wav&level=1" download>🎛 Sound board</a>` : ''}</span>
+        ${r.tracks.length ? `<br><span class="small">⬇ Download all: <a href="/rec/${encodeURIComponent(r.id)}/all.zip?format=wav&level=1" download data-zip>WAV zip</a> · <a href="/rec/${encodeURIComponent(r.id)}/all.zip?format=flac&level=1" download data-zip>FLAC zip</a></span>` : ''}</span>
       ${r.active ? '' : `<button class="btn tiny danger" data-del="${esc(r.id)}" data-when="${esc(when)}">Delete</button>`}</div>`;
   }).join('') : '<div class="small muted">No recordings yet.</div>';
 }
 
 // ---------- actions ----------
+document.addEventListener('click', (e) => { if (e.target.closest('a[data-zip]')) alert('Preparing your zip. For a long session it can take a few minutes before the download starts — keep this page open.'); }, true);
 document.addEventListener('click', async (e) => {
   const t = e.target.closest('button[data-kick],button[data-block],button[data-unblock],button[data-unblock-all],button[data-del],button[data-act]');
   if (!t) return;

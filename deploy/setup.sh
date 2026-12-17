@@ -156,10 +156,10 @@ if ! swapon --show | grep -q '/swapfile'; then
   grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
 
-say "Installing packages (Node.js, ffmpeg, Caddy, coturn)"
+say "Installing packages (Node.js, ffmpeg, Caddy, coturn, zip)"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y -qq
-apt-get install -y -qq nodejs ffmpeg coturn caddy ufw openssl curl >/dev/null
+apt-get install -y -qq nodejs ffmpeg coturn caddy ufw openssl curl zip >/dev/null
 NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]')
 (( NODE_MAJOR >= 18 )) || die "Node 18+ is required (found $(node -v))."
 

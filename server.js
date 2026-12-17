@@ -69,6 +69,7 @@ fs.mkdirSync(CACHE_DIR, { recursive: true });
 fs.mkdirSync(REC_DIR, { recursive: true });
 fs.mkdirSync(MEDIA_DIR, { recursive: true });
 
+const HAS_ZIP = (() => { try { return spawnSync('zip', ['-v'], { stdio: 'ignore' }).status === 0; } catch { return false; } })();
 const HAS_FFMPEG = (() => {
   try { return spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0; }
   catch { return false; }
@@ -149,7 +150,7 @@ function noteFailure(req, max, lockMin) {
 }
 setInterval(() => { const now = Date.now(); for (const [ip, f] of failures) if (now - f.first > 30 * 60000 && f.lockedUntil < now) failures.delete(ip); for (const [t, e] of adminSessions) if (e < now) adminSessions.delete(t); }, 10 * 60000);
 
-function publicConfig() { return { roomName: ROOM_NAME, needsKey: !!ROOM_PASSWORD, maxPeers: MAX_PEERS, ffmpeg: HAS_FFMPEG, accent: ACCENT_COLOR }; }
+function publicConfig() { return { roomName: ROOM_NAME, needsKey: !!ROOM_PASSWORD, maxPeers: MAX_PEERS, ffmpeg: HAS_FFMPEG, zip: HAS_FFMPEG && HAS_ZIP, accent: ACCENT_COLOR }; }
 function clientIp(req) {
   // Behind Caddy on the same machine, the real address is in X-Forwarded-For
   const local = /^(::ffff:)?127\.|^::1$/.test(req.socket.remoteAddress || '');
@@ -380,55 +381,96 @@ function measureNoiseFloor(src) {
   });
 }
 
-async function convert(req, res, session, m, t, format, clean) {
-  if (!HAS_FFMPEG) { res.writeHead(501); return res.end('ffmpeg is not installed on the server'); }
-  if (activeConversions >= MAX_CONVERSIONS) { res.writeHead(503, { 'Retry-After': '10' }); return res.end('Server is busy converting other tracks; try again in a moment.'); }
-  activeConversions++;
+// ---------- volume leveling ----------
+// Voices: a slow "rider" (dynaudnorm) evens out leaning in/out over a few seconds without squashing,
+// then a two-pass EBU R128 normalization sets the track to podcast loudness. -19 LUFS per mono voice
+// gives a finished stereo mix around the -16 LUFS podcast standard. Music and sound board sit a bit lower.
+const LEVEL = { voice: -19, music: -21, sfx: -21, tp: -1.5, lra: 11 };
+// The rider works on a track already brought near the target: it aims each ~6 s stretch at a speech
+// RMS of about -19 dBFS, boosts at most 4x (+12 dB), and leaves near-silence alone (t) so room noise
+// between sentences isn't pumped up.
+const voiceRider = (preDb) => `volume=${preDb.toFixed(1)}dB,dynaudnorm=f=400:g=15:p=0.95:m=4:r=0.11:t=0.02`;
+function measureLoudness(inputArgsList, chain, target, abort) {
+  return new Promise((resolve) => {
+    const args = ['-hide_banner', '-nostats', ...inputArgsList,
+      ...(chain.includes('[') ? ['-filter_complex', `${chain},loudnorm=I=${target}:TP=${LEVEL.tp}:LRA=${LEVEL.lra}:print_format=json[o]`, '-map', '[o]'] : ['-af', `${chain ? chain + ',' : ''}loudnorm=I=${target}:TP=${LEVEL.tp}:LRA=${LEVEL.lra}:print_format=json`]),
+      '-f', 'null', '-'];
+    const ff = spawn('nice', ['-n', '5', 'ffmpeg', ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
+    if (abort) abort.onAbort = () => { if (ff.exitCode === null) ff.kill('SIGKILL'); };
+    let err = ''; ff.stderr.on('data', (d) => { err += d; if (err.length > 2e5) err = err.slice(-1e5); });
+    ff.on('close', () => {
+      const m = err.match(/\{[^{}]*"input_i"[^{}]*\}/);
+      try { const j = JSON.parse(m[0]); const i = parseFloat(j.input_i); resolve(isFinite(i) && i > -70 ? j : null); } catch { resolve(null); }
+    });
+  });
+}
+// The second pass: apply exactly the gain needed (linear, so dynamics are kept), then back to 48 kHz
+function loudnormApply(j, target) {
+  return `loudnorm=I=${target}:TP=${LEVEL.tp}:LRA=${LEVEL.lra}:measured_I=${j.input_i}:measured_TP=${j.input_tp}:measured_LRA=${j.input_lra}:measured_thresh=${j.input_thresh}:offset=${j.target_offset}:linear=true,aresample=48000`;
+}
+
+// Builds one aligned (and optionally noise-reduced) WAV/FLAC of a voice track into the cache.
+// Resolves to { out, outName }. `abort` lets the caller cancel (e.g. the browser gave up).
+async function buildTrack(session, m, t, format, clean, abort, level) {
   const src = path.join(REC_DIR, session, t.file);
   const base = t.file.replace(/\.[^.]+$/, '');
   const ext = format === 'flac' ? 'flac' : 'wav';
   const lossless = /\.(pcm|flac)$/.test(t.file);
+  if (clean !== 'light' && clean !== 'strong') clean = '';
+  const outName = `${session}_${base}${clean ? '_' + clean + '-nr' : ''}${level ? '_leveled' : ''}.${ext}`;
+  const out = path.join(CACHE_DIR, outName);
+  // Reuse a finished conversion if the source hasn't changed since
+  try { const o = await fsp.stat(out), si = await fsp.stat(src); if (o.mtimeMs >= si.mtimeMs && t.done) return { out, outName }; } catch {}
   const args = ['-hide_banner', '-loglevel', 'error', ...inputArgs(src), '-vn', '-ac', '1', '-ar', '48000'];
   // Line the track up with the session start, then cut out paused stretches.
   // Every track is cut at the same session times, so they stay in sync.
   const filters = [];
-  if (clean !== 'light' && clean !== 'strong') clean = '';
+  if (clean) { const nf = await measureNoiseFloor(src); filters.push(cleanFilter(clean, nf)); console.log(`[nr] ${t.file}: noise floor ${nf} dB, ${clean}`); }
+  if (level) { // before the padding/cuts, so only the person's own audio is measured
+    const inArgs = [...inputArgs(src), '-vn', '-ac', '1', '-ar', '48000'];
+    const j0 = await measureLoudness(inArgs, filters.join(','), LEVEL.voice, abort);
+    if (j0) {
+      filters.push(voiceRider(Math.max(-30, Math.min(30, LEVEL.voice - parseFloat(j0.input_i)))));
+      const j = await measureLoudness(inArgs, filters.join(','), LEVEL.voice, abort);
+      if (j) filters.push(loudnormApply(j, LEVEL.voice));
+      console.log(`[level] ${t.file}: ${j0.input_i} LUFS -> ${LEVEL.voice}`);
+    }
+  }
   if (t.offsetMs > 0) filters.push(`adelay=${t.offsetMs}|${t.offsetMs}`);
   const cut = pauseCutFilter(m);
   if (cut) filters.push(cut);
   if (filters.length) args.push('-af', filters.join(','));
   if (ext === 'flac') args.push('-c:a', 'flac', ...(lossless ? ['-sample_fmt', 's32', '-bits_per_raw_sample', '24'] : []));
   else args.push('-c:a', lossless ? 'pcm_s24le' : 'pcm_s16le');
-  const outName = `${session}_${base}${clean ? '_' + clean + '-nr' : ''}.${ext}`;
-  const out = path.join(CACHE_DIR, outName);
-  const done = () => { activeConversions--; };
-  // Reuse a finished conversion if the source hasn't changed since
-  fsp.stat(out).then(async (o) => {
-    const si = await fsp.stat(src);
-    if (o.mtimeMs >= si.mtimeMs && t.done) { done(); return serveFile(req, res, out, { download: outName }); }
-    throw new Error('stale');
-  }).catch(async () => {
-    const tmp = out + '.' + crypto.randomBytes(3).toString('hex') + '.part';
-    if (clean) {
-      const nf = await measureNoiseFloor(src);
-      const af = args.indexOf('-af');
-      const chain = cleanFilter(clean, nf);
-      if (af >= 0) args[af + 1] = chain + ',' + args[af + 1];
-      else { const at = args.indexOf('-c:a'); args.splice(at, 0, '-af', chain); }
-      console.log(`[nr] ${t.file}: noise floor ${nf} dB, ${clean}`);
-    }
-    args.push('-y', '-f', ext, tmp);
+  const tmp = out + '.' + crypto.randomBytes(3).toString('hex') + '.part';
+  args.push('-y', '-f', ext, tmp);
+  await runFfmpeg(args, tmp, out, abort);
+  return { out, outName };
+}
+// Run ffmpeg writing to tmp, then move it into place. Rejects with ffmpeg's error text.
+function runFfmpeg(args, tmp, out, abort) {
+  return new Promise((resolve, reject) => {
     const ff = spawn('nice', ['-n', '5', 'ffmpeg', ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
-    let err = '';
-    ff.stderr.on('data', (d) => { err += d; });
-    res.on('close', () => { if (ff.exitCode === null) ff.kill('SIGKILL'); });
+    let err = ''; ff.stderr.on('data', (d) => { err += d; });
+    if (abort) abort.onAbort = () => { if (ff.exitCode === null) ff.kill('SIGKILL'); };
     ff.on('close', async (code) => {
-      done();
-      if (code !== 0) { fs.rm(tmp, () => {}); if (!res.writableEnded && !res.destroyed) { res.writeHead(500); res.end('Conversion failed: ' + err.slice(0, 300)); } return; }
+      if (code !== 0) { fs.rm(tmp, () => {}); return reject(new Error(err.slice(0, 300) || 'conversion stopped')); }
       await fsp.rename(tmp, out).catch(() => {});
-      if (!res.destroyed) serveFile(req, res, out, { download: outName });
+      resolve();
     });
   });
+}
+function abortOnClose(res) { const a = { onAbort: null }; res.on('close', () => { if (!res.writableEnded && a.onAbort) a.onAbort(); }); return a; }
+
+async function convert(req, res, session, m, t, format, clean, level) {
+  if (!HAS_FFMPEG) { res.writeHead(501); return res.end('ffmpeg is not installed on the server'); }
+  if (activeConversions >= MAX_CONVERSIONS) { res.writeHead(503, { 'Retry-After': '10' }); return res.end('Server is busy converting other tracks; try again in a moment.'); }
+  activeConversions++;
+  try {
+    const { out, outName } = await buildTrack(session, m, t, format, clean, abortOnClose(res), level);
+    if (!res.destroyed) serveFile(req, res, out, { download: outName });
+  } catch (e) { if (!res.writableEnded && !res.destroyed) { res.writeHead(500); res.end('Conversion failed: ' + e.message); } }
+  finally { activeConversions--; }
 }
 
 // Converted downloads are kept for a few hours so repeat downloads are instant, then cleaned up
@@ -494,14 +536,12 @@ function sfxSegments(m, totalMs, dir) {
   return out;
 }
 
-async function renderShared(req, res, session, m, format, which = 'shared-audio') {
-  if (!HAS_FFMPEG) { res.writeHead(501); return res.end('ffmpeg is not installed on the server'); }
-  if (activeConversions >= MAX_CONVERSIONS) { res.writeHead(503, { 'Retry-After': '10' }); return res.end('Server is busy converting other tracks; try again in a moment.'); }
+// Builds the shared-music or sound board track (stereo, aligned, pauses cut) into the cache.
+async function buildShared(session, m, format, which, abort, level) {
   const ext = format === 'flac' ? 'flac' : 'wav';
-  const outName = `${session}_${which}.${ext}`;
+  const outName = `${session}_${which}${level ? '_leveled' : ''}.${ext}`;
   const out = path.join(CACHE_DIR, outName);
-  if (m.stoppedAt && fs.existsSync(out)) return serveFile(req, res, out, { download: outName });
-  activeConversions++;
+  if (m.stoppedAt && fs.existsSync(out)) return { out, outName };
   const totalMs = (m.stoppedAt || Date.now()) - m.startedAt;
   const dir = path.join(REC_DIR, session);
   const segs = which === 'soundboard' ? sfxSegments(m, totalMs, dir) : mediaSegments(m, totalMs).filter((s) => s.kind === 'mp3').map((s) => {
@@ -522,19 +562,83 @@ async function renderShared(req, res, session, m, format, which = 'shared-audio'
     parts.push(segs.length > 1 ? `${segs.map((_, i) => `[s${i}]`).join('')}amix=inputs=${segs.length}:normalize=0:duration=longest[m]` : '[s0]anull[m]');
   }
   const cut = pauseCutFilter(m);
-  parts.push(`[m]apad=whole_dur=${total},atrim=end=${total}${cut ? ',' + cut : ''}[out]`);
+  let gain = '';
+  if (level && segs.length) { // one fixed gain for the whole track, so relative volumes inside it stay as they were
+    const target = which === 'soundboard' ? LEVEL.sfx : LEVEL.music;
+    const j = await measureLoudness(args.slice(3), parts.join(';') + ';[m]anull', target, abort);
+    if (j) { gain = ',' + loudnormApply(j, target); console.log(`[level] ${which}: ${j.input_i} LUFS -> ${target}`); }
+  }
+  parts.push(`[m]apad=whole_dur=${total},atrim=end=${total}${gain}${cut ? ',' + cut : ''}[out]`);
   const tmp = out + '.' + crypto.randomBytes(3).toString('hex') + '.part';
   args.push('-filter_complex', parts.join(';'), '-map', '[out]', '-ac', '2', '-ar', '48000',
     ...(ext === 'flac' ? ['-c:a', 'flac'] : ['-c:a', 'pcm_s16le']), '-y', '-f', ext, tmp);
-  const ff = spawn('nice', ['-n', '5', 'ffmpeg', ...args], { stdio: ['ignore', 'ignore', 'pipe'] });
-  let err = ''; ff.stderr.on('data', (d) => { err += d; });
-  res.on('close', () => { if (ff.exitCode === null) ff.kill('SIGKILL'); });
-  ff.on('close', async (code) => {
+  await runFfmpeg(args, tmp, out, abort);
+  return { out, outName };
+}
+
+// "Download all": every voice track + shared music + sound board, aligned, in one zip.
+// Tracks are converted one after another (reusing anything already converted), then
+// streamed out with the system `zip` tool (stored, not recompressed; handles files over 4 GB).
+async function downloadAll(req, res, session, m, format, clean, level) {
+  if (!HAS_FFMPEG || !HAS_ZIP) { res.writeHead(501); return res.end('Download all needs ffmpeg and zip on the server. Re-run the installer to add them.'); }
+  if (activeConversions >= MAX_CONVERSIONS) { res.writeHead(503, { 'Retry-After': '15' }); return res.end('Server is busy converting other tracks; try again in a moment.'); }
+  activeConversions++;
+  const ext = format === 'flac' ? 'flac' : 'wav';
+  if (clean !== 'light' && clean !== 'strong') clean = '';
+  const abort = abortOnClose(res);
+  let gone = false; res.on('close', () => { gone = true; });
+  const work = path.join(CACHE_DIR, 'zip-' + crypto.randomBytes(4).toString('hex'));
+  try {
+    const files = []; const lines = [];
+    const totalMs = (m.stoppedAt || Date.now()) - m.startedAt;
+    for (const t of m.tracks) {
+      if (gone) return;
+      const r = await buildTrack(session, m, t, ext, clean, abort, level);
+      files.push(r.out); lines.push(`${r.outName}  —  ${t.name}${t.offsetMs > 1000 ? ` (joined ${Math.round(t.offsetMs / 1000)} s in; the start is silence)` : ''}`);
+    }
+    if (mediaSegments(m, totalMs).some((s) => s.kind === 'mp3')) { const r = await buildShared(session, m, ext, 'shared-audio', abort, level); files.push(r.out); lines.push(`${r.outName}  —  shared music (every MP3 played, stereo)`); }
+    if ((m.sfx || []).some((e) => e.kind === 'play')) { const r = await buildShared(session, m, ext, 'soundboard', abort, level); files.push(r.out); lines.push(`${r.outName}  —  sound board (every button press, stereo)`); }
+    if (gone) return;
+    fs.mkdirSync(work);
+    const when = m.startedAt ? new Date(m.startedAt).toString() : session;
+    const yt = mediaSegments(m, totalMs).filter((s) => s.kind === 'youtube');
+    fs.writeFileSync(path.join(work, 'How to use these tracks.txt'), [
+      `${ROOM_NAME} — recording from ${when}`, '',
+      'Import every file below into your editor and put each one on its own track at 0:00.',
+      'They are already lined up with each other, and any paused parts have been cut out.',
+      clean ? `Noise reduction (${clean}) was applied to the voice tracks.` : 'No noise reduction was applied.',
+      level ? 'Volume leveling was applied: every voice is evened out and set to the same loudness (about -16 LUFS once mixed, the podcast standard), with music and sound effects a little lower.' : 'No volume leveling was applied (tracks are at their recorded levels).', '',
+      ...lines,
+      ...(yt.length ? ['', 'YouTube played during the show (not included — add it in your editor):', ...yt.map((s) => `  at ${Math.floor(editedTime(m, s.start) / 60000)}:${String(Math.floor(editedTime(m, s.start) / 1000) % 60).padStart(2, '0')} — ${s.title || s.src} (https://youtu.be/${s.src}?t=${Math.floor(s.pos)})`)] : []),
+      '', 'info.json has the technical details (track names, start offsets, pauses).', '',
+    ].join('\r\n'));
+    fs.copyFileSync(path.join(REC_DIR, session, 'manifest.json'), path.join(work, 'info.json'));
+    files.push(path.join(work, 'How to use these tracks.txt'), path.join(work, 'info.json'));
+    const name = `${session}_all-tracks${clean ? '_' + clean + '-nr' : ''}${level ? '_leveled' : ''}_${ext}.zip`;
+    res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' });
+    const z = spawn('zip', ['-0', '-j', '-q', '-', ...files], { stdio: ['ignore', 'pipe', 'ignore'] });
+    abort.onAbort = () => { if (z.exitCode === null) z.kill('SIGKILL'); };
+    z.stdout.pipe(res);
+    await new Promise((r) => z.on('close', r));
+    console.log(`[zip] ${name} (${files.length} files)`);
+  } catch (e) {
+    if (!res.headersSent && !res.destroyed) { res.writeHead(500); res.end('Could not build the zip: ' + e.message); }
+    else res.destroy();
+  } finally {
     activeConversions--;
-    if (code !== 0) { fs.rm(tmp, () => {}); if (!res.writableEnded && !res.destroyed) { res.writeHead(500); res.end('Could not build the shared audio track: ' + err.slice(0, 300)); } return; }
-    await fsp.rename(tmp, out).catch(() => {});
+    fs.rm(work, { recursive: true, force: true }, () => {});
+  }
+}
+
+async function renderShared(req, res, session, m, format, which = 'shared-audio', level = false) {
+  if (!HAS_FFMPEG) { res.writeHead(501); return res.end('ffmpeg is not installed on the server'); }
+  if (activeConversions >= MAX_CONVERSIONS) { res.writeHead(503, { 'Retry-After': '10' }); return res.end('Server is busy converting other tracks; try again in a moment.'); }
+  activeConversions++;
+  try {
+    const { out, outName } = await buildShared(session, m, format, which, abortOnClose(res), level);
     if (!res.destroyed) serveFile(req, res, out, { download: outName });
-  });
+  } catch (e) { if (!res.writableEnded && !res.destroyed) { res.writeHead(500); res.end(`Could not build the ${which === 'soundboard' ? 'sound board' : 'shared audio'} track: ` + e.message); } }
+  finally { activeConversions--; }
 }
 
 // ---------- live stream ----------
@@ -642,7 +746,8 @@ const live = (() => {
     // drop audio older than where the stream starts
     for (const t of tracks.values()) t.blocks = t.blocks.filter((b) => b.start + b.frames > outPos);
     enc = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'f32le', '-ar', String(SR), '-ac', '2', '-i', 'pipe:0',
-      '-af', 'alimiter=limit=0.95:level=disabled', '-c:a', 'aac', '-b:a', '128k',
+      // gentle leveling of the whole mix (quiet and loud speakers come out closer), then a safety limiter
+      '-af', 'dynaudnorm=f=250:g=15:p=0.9:m=4,alimiter=limit=0.95:level=disabled', '-c:a', 'aac', '-b:a', '128k',
       '-f', 'hls', '-hls_time', '4', '-hls_list_size', '8', '-hls_flags', 'delete_segments+independent_segments',
       '-hls_segment_filename', path.join(LIVE_DIR, 'seg%05d.ts'), path.join(LIVE_DIR, 'stream.m3u8')], { stdio: ['pipe', 'ignore', 'pipe'] });
     enc.stdin.on('error', () => {});
@@ -1328,11 +1433,13 @@ const server = http.createServer(async (req, res) => {
       if (!validSession(session)) { res.writeHead(404); return res.end(); }
       if (file === 'manifest.json') return serveFile(req, res, path.join(REC_DIR, session, file), { download: `${session}_manifest.json` });
       let m; try { m = JSON.parse(await fsp.readFile(path.join(REC_DIR, session, 'manifest.json'), 'utf8')); } catch { res.writeHead(404); return res.end(); }
-      if (file === 'shared-audio' || file === 'soundboard') return renderShared(req, res, session, m, url.searchParams.get('format'), file);
+      const level = url.searchParams.get('level') === '1';
+      if (file === 'shared-audio' || file === 'soundboard') return renderShared(req, res, session, m, url.searchParams.get('format'), file, level);
+      if (file === 'all.zip') return downloadAll(req, res, session, m, url.searchParams.get('format'), url.searchParams.get('clean'), level);
       const t = m.tracks.find((x) => x.file === file);
       if (!t) { res.writeHead(404); return res.end('Not found'); }
       const format = url.searchParams.get('format') || 'original';
-      if (format === 'wav' || format === 'flac') return convert(req, res, session, m, t, format, url.searchParams.get('clean'));
+      if (format === 'wav' || format === 'flac') return convert(req, res, session, m, t, format, url.searchParams.get('clean'), level);
       return serveFile(req, res, path.join(REC_DIR, session, t.file), { download: `${session}_${t.file}` });
     }
 
